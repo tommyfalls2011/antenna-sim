@@ -903,73 +903,73 @@ def create_log_periodic_preset(frequency: float) -> List[WireElement]:
     
     return elements
 
-def compute_gamma_match(R_a, X_a, freq_mhz, d_elem, d_rod=None, z0=50.0):
+def compute_gamma_match(R_a, X_a, freq_mhz, d_elem, half_length, d_rod=None, z0=50.0):
     """
-    Compute gamma match parameters using the induced EMF / two-wire transmission line model.
-    
-    The gamma match forms a two-wire transmission line (driven element + gamma rod).
-    Step-up ratio: alpha = 1 + ln(2S/d_e) / ln(2S/d_r)
+    Compute gamma match parameters using the partial-fold two-wire line model.
+
+    The gamma rod extends length L_g along a driven element of half-length h.
+    Step-up ratio:  n = 1 + (L_g/h) * ln(2S/d_e) / ln(2S/d_r)
     Char impedance: Z_g = 276 * log10(2S / sqrt(d_e * d_r))
-    Transformed Z:  Z' = alpha^2 * Z_a
-    Stub reactance: X_stub = Z_g * tan(k * L)
-    Series cap cancels residual reactance.
+    Stub reactance: X_stub = Z_g * tan(k * L_g)
+    The series capacitor cancels any residual reactance.
     """
     freq_hz = freq_mhz * 1e6
     lam = SPEED_OF_LIGHT / freq_hz
     k = 2 * np.pi / lam
     omega = 2 * np.pi * freq_hz
+    h = half_length
 
     if d_rod is None:
-        d_rod = d_elem * 0.6
+        d_rod = d_elem * 0.5
 
-    if R_a < 0.1:
+    if R_a < 0.1 or h < 0.01:
         return None
 
-    # Required step-up ratio
-    alpha_target = np.sqrt(z0 / R_a)
+    n_target = np.sqrt(z0 / R_a)
 
-    # Search for optimal spacing
-    S_min = max(d_elem, d_rod) * 1.2 + 0.002
-    S_max = lam * 0.08
+    S_min = max(d_elem, d_rod) * 1.5
+    S_max = lam * 0.05
     best = None
 
-    for S in np.linspace(S_min, S_max, 300):
+    for S in np.linspace(S_min, S_max, 500):
         ln_e = np.log(2 * S / d_elem)
         ln_r = np.log(2 * S / d_rod)
-        if abs(ln_r) < 0.01:
+        if abs(ln_r) < 0.01 or ln_e <= 0:
             continue
-        alpha = 1 + ln_e / ln_r
-        if alpha < 1.0:
+        F_S = ln_e / ln_r
+        if F_S <= 0:
             continue
 
         Z_g = 276 * np.log10(2 * S / np.sqrt(d_elem * d_rod))
         if Z_g < 10:
             continue
 
-        R_t = alpha ** 2 * R_a
-        X_t = alpha ** 2 * X_a
+        # Rod length from step-up requirement
+        L_g = (n_target - 1) * h / F_S
 
-        # Rod length to cancel transformed reactance
-        if abs(X_t) > 0.01 and abs(Z_g) > 0.01:
-            L = np.arctan(-X_t / Z_g) / k
-            if L < 0.005 * lam:
-                L += np.pi / (2 * k)
-        else:
-            L = 0.04 * lam
+        if L_g < 0.005 or L_g > h * 0.95:
+            continue
 
-        L = max(L, 0.01 * lam)
-        L = min(L, 0.20 * lam)
+        # Check tan(kL_g) is defined (kL_g must not be near pi/2)
+        kLg = k * L_g
+        if abs(np.cos(kLg)) < 0.05:
+            continue
 
-        X_stub = Z_g * np.tan(k * L)
+        # Stub reactance
+        X_stub = Z_g * np.tan(kLg)
+
+        # Transformed impedance
+        R_t = n_target ** 2 * R_a
+        X_t = n_target ** 2 * X_a
         X_total = X_t + X_stub
 
-        # Series capacitor
+        # Series capacitor to cancel residual reactance
         if abs(X_total) > 0.5:
             C_pF = 1e12 / (omega * abs(X_total))
         else:
             C_pF = 0.0
 
-        # Matched impedance after cap
+        # Matched impedance
         Z_real = R_t
         Z_imag = 0.0 if C_pF > 0 else X_total
 
@@ -979,13 +979,13 @@ def compute_gamma_match(R_a, X_a, freq_mhz, d_elem, d_rod=None, z0=50.0):
         if best is None or swr < best['swr']:
             best = {
                 'swr': swr,
-                'rod_length_m': float(L),
+                'rod_length_m': float(L_g),
                 'rod_spacing_m': float(S),
                 'rod_diameter_m': float(d_rod),
                 'capacitor_pF': float(C_pF),
                 'z_matched_real': float(Z_real),
                 'z_matched_imag': float(Z_imag),
-                'step_up_ratio': float(alpha),
+                'step_up_ratio': float(n_target),
                 'z_gamma_ohms': float(Z_g),
             }
 
