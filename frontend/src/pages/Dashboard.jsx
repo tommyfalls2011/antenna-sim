@@ -113,6 +113,7 @@ export default function Dashboard() {
   }, [useInches]);
 
   const elementUnitLabel = useInches ? "ft-in" : "m";
+  const heightUnitLabel = useInches ? "ft-in" : "m";
   const radiusUnitLabel = useInches ? "in" : "mm";
 
   // Scale elements to new frequency
@@ -452,7 +453,7 @@ export default function Dashboard() {
                   </div>
                   <div>
                     <Label className="text-xs uppercase tracking-wider text-muted-foreground">
-                      Height ({unitLabel})
+                      Height ({heightUnitLabel})
                     </Label>
                     <Input
                       type="text"
