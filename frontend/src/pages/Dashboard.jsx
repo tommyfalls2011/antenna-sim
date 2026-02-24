@@ -1,0 +1,558 @@
+import { useState, useCallback, useEffect } from "react";
+import { Link } from "react-router-dom";
+import { toast } from "sonner";
+import axios from "axios";
+import { 
+  Radio, Save, FolderOpen, Download, Play, Settings2, 
+  Plus, Trash2, GripVertical, Antenna, Waves, Target
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Slider } from "@/components/ui/slider";
+import AntennaTopView from "@/components/AntennaTopView";
+import SmithChart from "@/components/SmithChart";
+import SWRChart from "@/components/SWRChart";
+import BeamPattern from "@/components/BeamPattern";
+import TakeoffAngle from "@/components/TakeoffAngle";
+import ResultsPanel from "@/components/ResultsPanel";
+
+const API = `${process.env.REACT_APP_BACKEND_URL}/api`;
+
+const DEFAULT_DESIGN = {
+  name: "New Antenna",
+  description: "",
+  antenna_type: "yagi",
+  frequency: 144.0,
+  wires: [],
+  sources: [],
+  loads: [],
+  height: 10.0,
+  ground_type: "free_space",
+  ground_conductivity: 5.0,
+  ground_permittivity: 13.0,
+};
+
+export default function Dashboard() {
+  const [design, setDesign] = useState(DEFAULT_DESIGN);
+  const [results, setResults] = useState(null);
+  const [sweepResults, setSweepResults] = useState([]);
+  const [isCalculating, setIsCalculating] = useState(false);
+  const [selectedWire, setSelectedWire] = useState(null);
+  const [saveDialogOpen, setSaveDialogOpen] = useState(false);
+  const [sweepStart, setSweepStart] = useState(140);
+  const [sweepEnd, setSweepEnd] = useState(148);
+
+  // Load preset on antenna type change
+  const loadPreset = useCallback(async (type, freq, elements = 3) => {
+    try {
+      const response = await axios.get(`${API}/presets/${type}`, {
+        params: { frequency: freq, elements }
+      });
+      setDesign(prev => ({
+        ...prev,
+        antenna_type: type,
+        wires: response.data.wires,
+        sources: response.data.sources,
+      }));
+      toast.success(`Loaded ${type} preset`);
+    } catch (error) {
+      toast.error("Failed to load preset");
+      console.error(error);
+    }
+  }, []);
+
+  // Calculate antenna
+  const calculate = useCallback(async (sweep = false) => {
+    if (design.wires.length === 0) {
+      toast.error("Add at least one wire element");
+      return;
+    }
+
+    setIsCalculating(true);
+    try {
+      const payload = {
+        design,
+        ...(sweep ? { freq_start: sweepStart, freq_end: sweepEnd, freq_steps: 21 } : {})
+      };
+
+      const response = await axios.post(`${API}/calculate`, payload);
+      
+      if (sweep) {
+        setSweepResults(response.data);
+        setResults(response.data[Math.floor(response.data.length / 2)]);
+      } else {
+        setResults(response.data[0]);
+        setSweepResults([]);
+      }
+      
+      toast.success("Calculation complete");
+    } catch (error) {
+      toast.error("Calculation failed");
+      console.error(error);
+    } finally {
+      setIsCalculating(false);
+    }
+  }, [design, sweepStart, sweepEnd]);
+
+  // Save design
+  const saveDesign = useCallback(async () => {
+    try {
+      await axios.post(`${API}/designs`, design);
+      toast.success("Design saved");
+      setSaveDialogOpen(false);
+    } catch (error) {
+      toast.error("Failed to save design");
+      console.error(error);
+    }
+  }, [design]);
+
+  // Add wire element
+  const addWire = useCallback((type = "director") => {
+    const wavelength = 299792458 / (design.frequency * 1e6);
+    const lastWire = design.wires[design.wires.length - 1];
+    const xPos = lastWire ? lastWire.x2 + wavelength * 0.25 : 0;
+    
+    let length = wavelength * 0.44;
+    if (type === "reflector") length = wavelength * 0.495;
+    if (type === "driven") length = wavelength * 0.47;
+
+    const newWire = {
+      id: crypto.randomUUID(),
+      x1: xPos,
+      y1: -length / 2,
+      z1: 0,
+      x2: xPos,
+      y2: length / 2,
+      z2: 0,
+      radius: wavelength * 0.001,
+      segments: 11,
+      element_type: type,
+    };
+
+    setDesign(prev => ({
+      ...prev,
+      wires: [...prev.wires, newWire],
+      sources: type === "driven" 
+        ? [...prev.sources.filter(s => s.wire_id !== newWire.id), { wire_id: newWire.id, position: 0.5, voltage: 1.0, phase: 0.0 }]
+        : prev.sources
+    }));
+  }, [design.frequency, design.wires]);
+
+  // Remove wire
+  const removeWire = useCallback((wireId) => {
+    setDesign(prev => ({
+      ...prev,
+      wires: prev.wires.filter(w => w.id !== wireId),
+      sources: prev.sources.filter(s => s.wire_id !== wireId)
+    }));
+    if (selectedWire === wireId) setSelectedWire(null);
+  }, [selectedWire]);
+
+  // Update wire
+  const updateWire = useCallback((wireId, updates) => {
+    setDesign(prev => ({
+      ...prev,
+      wires: prev.wires.map(w => w.id === wireId ? { ...w, ...updates } : w)
+    }));
+  }, []);
+
+  // Initialize with preset
+  useEffect(() => {
+    loadPreset("yagi", 144.0, 3);
+  }, [loadPreset]);
+
+  return (
+    <div className="min-h-screen bg-background">
+      {/* Header */}
+      <header className="h-16 border-b border-border bg-card/50 backdrop-blur-sm sticky top-0 z-50">
+        <div className="max-w-[1920px] mx-auto px-4 h-full flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <Antenna className="w-8 h-8 text-primary" />
+            <h1 className="text-2xl font-heading font-bold tracking-tight uppercase">
+              Antenna Design Pro
+            </h1>
+          </div>
+          
+          <div className="flex items-center gap-2">
+            <Button 
+              variant="ghost" 
+              size="sm" 
+              asChild
+              data-testid="saved-designs-link"
+            >
+              <Link to="/designs" className="flex items-center gap-2">
+                <FolderOpen className="w-4 h-4" />
+                <span className="hidden sm:inline">Saved Designs</span>
+              </Link>
+            </Button>
+            
+            <Dialog open={saveDialogOpen} onOpenChange={setSaveDialogOpen}>
+              <DialogTrigger asChild>
+                <Button variant="secondary" size="sm" data-testid="save-design-btn">
+                  <Save className="w-4 h-4 mr-2" />
+                  Save
+                </Button>
+              </DialogTrigger>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle className="font-heading">Save Antenna Design</DialogTitle>
+                </DialogHeader>
+                <div className="space-y-4 py-4">
+                  <div>
+                    <Label htmlFor="design-name">Design Name</Label>
+                    <Input
+                      id="design-name"
+                      value={design.name}
+                      onChange={(e) => setDesign(prev => ({ ...prev, name: e.target.value }))}
+                      data-testid="design-name-input"
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="design-desc">Description</Label>
+                    <Input
+                      id="design-desc"
+                      value={design.description}
+                      onChange={(e) => setDesign(prev => ({ ...prev, description: e.target.value }))}
+                      data-testid="design-description-input"
+                    />
+                  </div>
+                  <Button onClick={saveDesign} className="w-full glow-primary" data-testid="confirm-save-btn">
+                    Save Design
+                  </Button>
+                </div>
+              </DialogContent>
+            </Dialog>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="max-w-[1920px] mx-auto p-4">
+        <div className="dashboard-grid">
+          {/* Left Sidebar - Design Controls */}
+          <aside className="space-y-4">
+            {/* Antenna Configuration */}
+            <Card className="border-border/40">
+              <CardHeader className="pb-3">
+                <CardTitle className="text-lg font-heading flex items-center gap-2">
+                  <Settings2 className="w-5 h-5 text-primary" />
+                  Configuration
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div>
+                  <Label className="text-xs uppercase tracking-wider text-muted-foreground">Antenna Type</Label>
+                  <Select 
+                    value={design.antenna_type} 
+                    onValueChange={(v) => loadPreset(v, design.frequency, 3)}
+                    data-testid="antenna-type-select"
+                  >
+                    <SelectTrigger className="mt-1 font-mono">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="yagi">Yagi-Uda</SelectItem>
+                      <SelectItem value="dipole">Dipole</SelectItem>
+                      <SelectItem value="quad">Quad Loop</SelectItem>
+                      <SelectItem value="log-periodic">Log-Periodic</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <Label className="text-xs uppercase tracking-wider text-muted-foreground">Frequency (MHz)</Label>
+                    <Input
+                      type="number"
+                      value={design.frequency}
+                      onChange={(e) => setDesign(prev => ({ ...prev, frequency: parseFloat(e.target.value) || 144 }))}
+                      className="mt-1 font-mono"
+                      data-testid="frequency-input"
+                    />
+                  </div>
+                  <div>
+                    <Label className="text-xs uppercase tracking-wider text-muted-foreground">Height (m)</Label>
+                    <Input
+                      type="number"
+                      value={design.height}
+                      onChange={(e) => setDesign(prev => ({ ...prev, height: parseFloat(e.target.value) || 10 }))}
+                      className="mt-1 font-mono"
+                      data-testid="height-input"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <Label className="text-xs uppercase tracking-wider text-muted-foreground">Ground Type</Label>
+                  <Select 
+                    value={design.ground_type} 
+                    onValueChange={(v) => setDesign(prev => ({ ...prev, ground_type: v }))}
+                    data-testid="ground-type-select"
+                  >
+                    <SelectTrigger className="mt-1 font-mono">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="free_space">Free Space</SelectItem>
+                      <SelectItem value="perfect">Perfect Ground</SelectItem>
+                      <SelectItem value="real">Real Ground</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Wire Elements */}
+            <Card className="border-border/40">
+              <CardHeader className="pb-3">
+                <div className="flex items-center justify-between">
+                  <CardTitle className="text-lg font-heading flex items-center gap-2">
+                    <Waves className="w-5 h-5 text-primary" />
+                    Elements
+                  </CardTitle>
+                  <div className="flex gap-1">
+                    <Button size="icon" variant="ghost" onClick={() => addWire("reflector")} title="Add Reflector" data-testid="add-reflector-btn">
+                      <Plus className="w-4 h-4 text-amber-500" />
+                    </Button>
+                    <Button size="icon" variant="ghost" onClick={() => addWire("driven")} title="Add Driven" data-testid="add-driven-btn">
+                      <Plus className="w-4 h-4 text-cyan-500" />
+                    </Button>
+                    <Button size="icon" variant="ghost" onClick={() => addWire("director")} title="Add Director" data-testid="add-director-btn">
+                      <Plus className="w-4 h-4 text-emerald-500" />
+                    </Button>
+                  </div>
+                </div>
+              </CardHeader>
+              <CardContent>
+                <ScrollArea className="h-[280px] pr-3">
+                  <div className="space-y-2">
+                    {design.wires.map((wire, idx) => (
+                      <div 
+                        key={wire.id}
+                        className={`p-3 rounded-md border transition-colors cursor-pointer ${
+                          selectedWire === wire.id 
+                            ? 'border-primary bg-primary/10' 
+                            : 'border-border/40 hover:border-border'
+                        }`}
+                        onClick={() => setSelectedWire(wire.id)}
+                        data-testid={`wire-element-${idx}`}
+                      >
+                        <div className="flex items-center justify-between mb-2">
+                          <div className="flex items-center gap-2">
+                            <GripVertical className="w-4 h-4 text-muted-foreground" />
+                            <span className={`text-xs font-bold uppercase tracking-wider ${
+                              wire.element_type === 'reflector' ? 'text-amber-500' :
+                              wire.element_type === 'driven' ? 'text-cyan-500' : 'text-emerald-500'
+                            }`}>
+                              {wire.element_type}
+                            </span>
+                          </div>
+                          <Button 
+                            size="icon" 
+                            variant="ghost" 
+                            className="h-6 w-6"
+                            onClick={(e) => { e.stopPropagation(); removeWire(wire.id); }}
+                            data-testid={`remove-wire-${idx}-btn`}
+                          >
+                            <Trash2 className="w-3 h-3 text-destructive" />
+                          </Button>
+                        </div>
+                        
+                        {selectedWire === wire.id && (
+                          <div className="space-y-3 mt-3 pt-3 border-t border-border/40">
+                            <div className="grid grid-cols-2 gap-2">
+                              <div>
+                                <Label className="text-[10px] uppercase tracking-wider text-muted-foreground">Position X (m)</Label>
+                                <Input
+                                  type="number"
+                                  step="0.001"
+                                  value={wire.x1.toFixed(3)}
+                                  onChange={(e) => {
+                                    const x = parseFloat(e.target.value) || 0;
+                                    updateWire(wire.id, { x1: x, x2: x });
+                                  }}
+                                  className="h-8 font-mono text-xs"
+                                  data-testid={`wire-${idx}-x-input`}
+                                />
+                              </div>
+                              <div>
+                                <Label className="text-[10px] uppercase tracking-wider text-muted-foreground">Length (m)</Label>
+                                <Input
+                                  type="number"
+                                  step="0.001"
+                                  value={(wire.y2 - wire.y1).toFixed(3)}
+                                  onChange={(e) => {
+                                    const len = parseFloat(e.target.value) || 0.5;
+                                    updateWire(wire.id, { y1: -len/2, y2: len/2 });
+                                  }}
+                                  className="h-8 font-mono text-xs"
+                                  data-testid={`wire-${idx}-length-input`}
+                                />
+                              </div>
+                            </div>
+                            <div>
+                              <Label className="text-[10px] uppercase tracking-wider text-muted-foreground">Radius (mm)</Label>
+                              <Input
+                                type="number"
+                                step="0.1"
+                                value={(wire.radius * 1000).toFixed(1)}
+                                onChange={(e) => updateWire(wire.id, { radius: (parseFloat(e.target.value) || 1) / 1000 })}
+                                className="h-8 font-mono text-xs"
+                                data-testid={`wire-${idx}-radius-input`}
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </ScrollArea>
+              </CardContent>
+            </Card>
+
+            {/* Calculate Button */}
+            <div className="space-y-3">
+              <Button 
+                className="w-full glow-primary h-12 text-lg font-heading uppercase tracking-wider"
+                onClick={() => calculate(false)}
+                disabled={isCalculating}
+                data-testid="calculate-btn"
+              >
+                <Play className="w-5 h-5 mr-2" />
+                {isCalculating ? "Calculating..." : "Calculate"}
+              </Button>
+              
+              <div className="grid grid-cols-3 gap-2">
+                <Input
+                  type="number"
+                  value={sweepStart}
+                  onChange={(e) => setSweepStart(parseFloat(e.target.value) || 140)}
+                  className="font-mono text-xs"
+                  placeholder="Start"
+                  data-testid="sweep-start-input"
+                />
+                <Input
+                  type="number"
+                  value={sweepEnd}
+                  onChange={(e) => setSweepEnd(parseFloat(e.target.value) || 148)}
+                  className="font-mono text-xs"
+                  placeholder="End"
+                  data-testid="sweep-end-input"
+                />
+                <Button 
+                  variant="secondary" 
+                  size="sm"
+                  onClick={() => calculate(true)}
+                  disabled={isCalculating}
+                  data-testid="sweep-btn"
+                >
+                  Sweep
+                </Button>
+              </div>
+            </div>
+          </aside>
+
+          {/* Main Content Area */}
+          <div className="space-y-4 overflow-auto">
+            {/* Results Summary */}
+            {results && <ResultsPanel results={results} />}
+
+            {/* Visualization Tabs */}
+            <Tabs defaultValue="layout" className="w-full">
+              <TabsList className="w-full justify-start bg-card border border-border/40">
+                <TabsTrigger value="layout" className="font-heading uppercase" data-testid="tab-layout">
+                  <Target className="w-4 h-4 mr-2" />
+                  Layout
+                </TabsTrigger>
+                <TabsTrigger value="smith" className="font-heading uppercase" data-testid="tab-smith">
+                  Smith Chart
+                </TabsTrigger>
+                <TabsTrigger value="swr" className="font-heading uppercase" data-testid="tab-swr">
+                  SWR
+                </TabsTrigger>
+                <TabsTrigger value="pattern" className="font-heading uppercase" data-testid="tab-pattern">
+                  Pattern
+                </TabsTrigger>
+                <TabsTrigger value="takeoff" className="font-heading uppercase" data-testid="tab-takeoff">
+                  Take-off
+                </TabsTrigger>
+              </TabsList>
+
+              <TabsContent value="layout" className="mt-4">
+                <Card className="border-border/40">
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-lg font-heading">Antenna Layout - Top View</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <AntennaTopView 
+                      wires={design.wires} 
+                      frequency={design.frequency}
+                      currents={results?.currents || []}
+                      selectedWire={selectedWire}
+                      onSelectWire={setSelectedWire}
+                    />
+                  </CardContent>
+                </Card>
+              </TabsContent>
+
+              <TabsContent value="smith" className="mt-4">
+                <Card className="border-border/40">
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-lg font-heading">Smith Chart</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <SmithChart 
+                      point={results?.smith_chart_point}
+                      sweepData={sweepResults.map(r => r.smith_chart_point)}
+                    />
+                  </CardContent>
+                </Card>
+              </TabsContent>
+
+              <TabsContent value="swr" className="mt-4">
+                <Card className="border-border/40">
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-lg font-heading">SWR & Impedance</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <SWRChart 
+                      data={sweepResults.length > 0 ? sweepResults : (results ? [results] : [])}
+                    />
+                  </CardContent>
+                </Card>
+              </TabsContent>
+
+              <TabsContent value="pattern" className="mt-4">
+                <Card className="border-border/40">
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-lg font-heading">Beam Pattern - Azimuth</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <BeamPattern data={results?.far_field_h || []} />
+                  </CardContent>
+                </Card>
+              </TabsContent>
+
+              <TabsContent value="takeoff" className="mt-4">
+                <Card className="border-border/40">
+                  <CardHeader className="pb-2">
+                    <CardTitle className="text-lg font-heading">Take-off Angle - Elevation</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <TakeoffAngle data={results?.far_field_v || []} />
+                  </CardContent>
+                </Card>
+              </TabsContent>
+            </Tabs>
+          </div>
+        </div>
+      </main>
+    </div>
+  );
+}
