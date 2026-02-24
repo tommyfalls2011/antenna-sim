@@ -943,6 +943,7 @@ export default function Dashboard() {
                   <CardContent>
                     <SWRChart 
                       data={sweepResults.length > 0 ? sweepResults : (results ? [results] : [])}
+                      gammaResult={gammaEnabled ? gammaResult : null}
                     />
                   </CardContent>
                 </Card>
