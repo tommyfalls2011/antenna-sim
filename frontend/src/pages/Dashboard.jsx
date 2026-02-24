@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import axios from "axios";
 import { 
   Radio, Save, FolderOpen, Download, Play, Settings2, 
-  Plus, Trash2, GripVertical, Antenna, Waves, Target
+  Plus, Trash2, GripVertical, Antenna, Waves, Target, Ruler
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,7 +14,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Slider } from "@/components/ui/slider";
+import { Switch } from "@/components/ui/switch";
 import AntennaTopView from "@/components/AntennaTopView";
 import SmithChart from "@/components/SmithChart";
 import SWRChart from "@/components/SWRChart";
@@ -38,6 +38,11 @@ const DEFAULT_DESIGN = {
   ground_permittivity: 13.0,
 };
 
+const MIN_FREQ = 25;
+const MAX_FREQ = 450;
+const INCH_TO_METER = 0.0254;
+const METER_TO_INCH = 39.3701;
+
 export default function Dashboard() {
   const [design, setDesign] = useState(DEFAULT_DESIGN);
   const [results, setResults] = useState(null);
@@ -47,25 +52,73 @@ export default function Dashboard() {
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
   const [sweepStart, setSweepStart] = useState(140);
   const [sweepEnd, setSweepEnd] = useState(148);
+  const [useInches, setUseInches] = useState(false);
+  const [freqInput, setFreqInput] = useState("144.0");
+  const [heightInput, setHeightInput] = useState("10.0");
+
+  // Unit conversion helpers
+  const toDisplayUnit = useCallback((meters) => {
+    return useInches ? (meters * METER_TO_INCH).toFixed(3) : meters.toFixed(3);
+  }, [useInches]);
+
+  const fromDisplayUnit = useCallback((value) => {
+    const num = parseFloat(value) || 0;
+    return useInches ? num * INCH_TO_METER : num;
+  }, [useInches]);
+
+  const unitLabel = useInches ? "in" : "m";
+  const radiusUnitLabel = useInches ? "in" : "mm";
 
   // Load preset on antenna type change
   const loadPreset = useCallback(async (type, freq, elements = 3) => {
+    // Clamp frequency to valid range
+    const clampedFreq = Math.min(Math.max(freq, MIN_FREQ), MAX_FREQ);
     try {
       const response = await axios.get(`${API}/presets/${type}`, {
-        params: { frequency: freq, elements }
+        params: { frequency: clampedFreq, elements }
       });
       setDesign(prev => ({
         ...prev,
         antenna_type: type,
+        frequency: clampedFreq,
         wires: response.data.wires,
         sources: response.data.sources,
       }));
+      setFreqInput(clampedFreq.toString());
       toast.success(`Loaded ${type} preset`);
     } catch (error) {
       toast.error("Failed to load preset");
       console.error(error);
     }
   }, []);
+
+  // Handle frequency change with validation
+  const handleFrequencyChange = useCallback((value) => {
+    setFreqInput(value);
+  }, []);
+
+  const applyFrequency = useCallback(() => {
+    let freq = parseFloat(freqInput);
+    if (isNaN(freq)) freq = 144;
+    freq = Math.min(Math.max(freq, MIN_FREQ), MAX_FREQ);
+    setFreqInput(freq.toFixed(1));
+    setDesign(prev => ({ ...prev, frequency: freq }));
+    
+    // Update sweep range based on frequency
+    const bw = freq * 0.03; // 3% bandwidth
+    setSweepStart(Math.max(MIN_FREQ, freq - bw));
+    setSweepEnd(Math.min(MAX_FREQ, freq + bw));
+  }, [freqInput]);
+
+  // Handle height change
+  const handleHeightChange = useCallback((value) => {
+    setHeightInput(value);
+  }, []);
+
+  const applyHeight = useCallback(() => {
+    const height = fromDisplayUnit(heightInput);
+    setDesign(prev => ({ ...prev, height }));
+  }, [heightInput, fromDisplayUnit]);
 
   // Calculate antenna
   const calculate = useCallback(async (sweep = false) => {
@@ -116,7 +169,7 @@ export default function Dashboard() {
   const addWire = useCallback((type = "director") => {
     const wavelength = 299792458 / (design.frequency * 1e6);
     const lastWire = design.wires[design.wires.length - 1];
-    const xPos = lastWire ? lastWire.x2 + wavelength * 0.25 : 0;
+    const xPos = lastWire ? Math.max(lastWire.x1, lastWire.x2) + wavelength * 0.2 : 0;
     
     let length = wavelength * 0.44;
     if (type === "reflector") length = wavelength * 0.495;
@@ -130,8 +183,8 @@ export default function Dashboard() {
       x2: xPos,
       y2: length / 2,
       z2: 0,
-      radius: wavelength * 0.001,
-      segments: 11,
+      radius: wavelength * 0.003,
+      segments: -1, // MMANA-GAL tapering
       element_type: type,
     };
 
@@ -143,6 +196,11 @@ export default function Dashboard() {
         : prev.sources
     }));
   }, [design.frequency, design.wires]);
+
+  // Sync inputs when units change
+  useEffect(() => {
+    setHeightInput(toDisplayUnit(design.height));
+  }, [useInches, design.height, toDisplayUnit]);
 
   // Remove wire
   const removeWire = useCallback((wireId) => {
@@ -240,10 +298,21 @@ export default function Dashboard() {
             {/* Antenna Configuration */}
             <Card className="border-border/40">
               <CardHeader className="pb-3">
-                <CardTitle className="text-lg font-heading flex items-center gap-2">
-                  <Settings2 className="w-5 h-5 text-primary" />
-                  Configuration
-                </CardTitle>
+                <div className="flex items-center justify-between">
+                  <CardTitle className="text-lg font-heading flex items-center gap-2">
+                    <Settings2 className="w-5 h-5 text-primary" />
+                    Configuration
+                  </CardTitle>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-muted-foreground font-mono">m</span>
+                    <Switch
+                      checked={useInches}
+                      onCheckedChange={setUseInches}
+                      data-testid="unit-toggle"
+                    />
+                    <span className="text-xs text-muted-foreground font-mono">in</span>
+                  </div>
+                </div>
               </CardHeader>
               <CardContent className="space-y-4">
                 <div>
@@ -267,21 +336,31 @@ export default function Dashboard() {
 
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <Label className="text-xs uppercase tracking-wider text-muted-foreground">Frequency (MHz)</Label>
+                    <Label className="text-xs uppercase tracking-wider text-muted-foreground">
+                      Frequency ({MIN_FREQ}-{MAX_FREQ} MHz)
+                    </Label>
                     <Input
-                      type="number"
-                      value={design.frequency}
-                      onChange={(e) => setDesign(prev => ({ ...prev, frequency: parseFloat(e.target.value) || 144 }))}
+                      type="text"
+                      inputMode="decimal"
+                      value={freqInput}
+                      onChange={(e) => handleFrequencyChange(e.target.value)}
+                      onBlur={applyFrequency}
+                      onKeyDown={(e) => e.key === 'Enter' && applyFrequency()}
                       className="mt-1 font-mono"
                       data-testid="frequency-input"
                     />
                   </div>
                   <div>
-                    <Label className="text-xs uppercase tracking-wider text-muted-foreground">Height (m)</Label>
+                    <Label className="text-xs uppercase tracking-wider text-muted-foreground">
+                      Height ({unitLabel})
+                    </Label>
                     <Input
-                      type="number"
-                      value={design.height}
-                      onChange={(e) => setDesign(prev => ({ ...prev, height: parseFloat(e.target.value) || 10 }))}
+                      type="text"
+                      inputMode="decimal"
+                      value={heightInput}
+                      onChange={(e) => handleHeightChange(e.target.value)}
+                      onBlur={applyHeight}
+                      onKeyDown={(e) => e.key === 'Enter' && applyHeight()}
                       className="mt-1 font-mono"
                       data-testid="height-input"
                     />
@@ -368,13 +447,13 @@ export default function Dashboard() {
                           <div className="space-y-3 mt-3 pt-3 border-t border-border/40">
                             <div className="grid grid-cols-2 gap-2">
                               <div>
-                                <Label className="text-[10px] uppercase tracking-wider text-muted-foreground">Position X (m)</Label>
+                                <Label className="text-[10px] uppercase tracking-wider text-muted-foreground">Position X ({unitLabel})</Label>
                                 <Input
-                                  type="number"
-                                  step="0.001"
-                                  value={wire.x1.toFixed(3)}
-                                  onChange={(e) => {
-                                    const x = parseFloat(e.target.value) || 0;
+                                  type="text"
+                                  inputMode="decimal"
+                                  defaultValue={toDisplayUnit(wire.x1)}
+                                  onBlur={(e) => {
+                                    const x = fromDisplayUnit(e.target.value);
                                     updateWire(wire.id, { x1: x, x2: x });
                                   }}
                                   className="h-8 font-mono text-xs"
@@ -382,13 +461,13 @@ export default function Dashboard() {
                                 />
                               </div>
                               <div>
-                                <Label className="text-[10px] uppercase tracking-wider text-muted-foreground">Length (m)</Label>
+                                <Label className="text-[10px] uppercase tracking-wider text-muted-foreground">Length ({unitLabel})</Label>
                                 <Input
-                                  type="number"
-                                  step="0.001"
-                                  value={(wire.y2 - wire.y1).toFixed(3)}
-                                  onChange={(e) => {
-                                    const len = parseFloat(e.target.value) || 0.5;
+                                  type="text"
+                                  inputMode="decimal"
+                                  defaultValue={toDisplayUnit(wire.y2 - wire.y1)}
+                                  onBlur={(e) => {
+                                    const len = fromDisplayUnit(e.target.value) || 0.5;
                                     updateWire(wire.id, { y1: -len/2, y2: len/2 });
                                   }}
                                   className="h-8 font-mono text-xs"
@@ -397,12 +476,18 @@ export default function Dashboard() {
                               </div>
                             </div>
                             <div>
-                              <Label className="text-[10px] uppercase tracking-wider text-muted-foreground">Radius (mm)</Label>
+                              <Label className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                                Radius ({useInches ? 'in' : 'mm'})
+                              </Label>
                               <Input
-                                type="number"
-                                step="0.1"
-                                value={(wire.radius * 1000).toFixed(1)}
-                                onChange={(e) => updateWire(wire.id, { radius: (parseFloat(e.target.value) || 1) / 1000 })}
+                                type="text"
+                                inputMode="decimal"
+                                defaultValue={useInches ? (wire.radius * METER_TO_INCH).toFixed(4) : (wire.radius * 1000).toFixed(1)}
+                                onBlur={(e) => {
+                                  const val = parseFloat(e.target.value) || 1;
+                                  const radiusM = useInches ? val * INCH_TO_METER : val / 1000;
+                                  updateWire(wire.id, { radius: radiusM });
+                                }}
                                 className="h-8 font-mono text-xs"
                                 data-testid={`wire-${idx}-radius-input`}
                               />
