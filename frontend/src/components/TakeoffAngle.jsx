@@ -11,37 +11,36 @@ export default function TakeoffAngle({ data = [] }) {
     const width = svgRef.current.clientWidth;
     const height = svgRef.current.clientHeight;
     
-    // Semi-circle layout: 0° at right (horizon), 90° at top (zenith)
-    const margin = { top: 60, right: 40, bottom: 40, left: 40 };
-    const chartWidth = width - margin.left - margin.right;
+    // Layout: Center at bottom, 0° pointing right (horizon), 90° pointing up (zenith)
+    const margin = { top: 60, right: 50, bottom: 50, left: 50 };
     const chartHeight = height - margin.top - margin.bottom;
-    const radius = Math.min(chartWidth / 2, chartHeight) - 20;
+    const radius = Math.min((width - margin.left - margin.right) / 2, chartHeight) - 10;
     const centerX = width / 2;
-    const centerY = height - margin.bottom - 10;
+    const centerY = height - margin.bottom;
 
     svg.selectAll("*").remove();
 
     const g = svg.append("g");
 
-    // Draw ground (brown/earth colored line)
+    // Draw ground (brown line at bottom)
     g.append("line")
-      .attr("x1", centerX - radius - 30)
-      .attr("x2", centerX + radius + 30)
+      .attr("x1", centerX - radius - 40)
+      .attr("x2", centerX + radius + 40)
       .attr("y1", centerY)
       .attr("y2", centerY)
       .attr("stroke", "#8B4513")
       .attr("stroke-width", 4);
 
-    // Ground hatching pattern to indicate earth
-    for (let i = -radius - 20; i < radius + 20; i += 15) {
+    // Ground hatching
+    for (let i = -radius - 30; i < radius + 30; i += 12) {
       g.append("line")
         .attr("x1", centerX + i)
-        .attr("x2", centerX + i - 10)
-        .attr("y1", centerY)
+        .attr("x2", centerX + i - 8)
+        .attr("y1", centerY + 2)
         .attr("y2", centerY + 12)
         .attr("stroke", "#8B4513")
         .attr("stroke-width", 1.5)
-        .attr("opacity", 0.6);
+        .attr("opacity", 0.5);
     }
 
     g.append("text")
@@ -54,28 +53,25 @@ export default function TakeoffAngle({ data = [] }) {
       .attr("letter-spacing", "0.15em")
       .text("GROUND");
 
-    // Draw elevation angle grid lines and arcs
+    // dB level arcs
     const dbLevels = [0, -3, -6, -10, -20];
-    
-    dbLevels.forEach((db, i) => {
+    dbLevels.forEach(db => {
       const r = radius * (1 + db / 25);
       if (r > 5) {
-        // Arc for this dB level
-        const arc = d3.arc()
-          .innerRadius(r)
-          .outerRadius(r)
-          .startAngle(-Math.PI / 2)
-          .endAngle(Math.PI / 2);
-        
         g.append("path")
-          .attr("d", arc)
+          .attr("d", d3.arc()
+            .innerRadius(r)
+            .outerRadius(r)
+            .startAngle(-Math.PI / 2)  // Start at top (90° elevation)
+            .endAngle(0)               // End at right (0° elevation/horizon)
+          )
           .attr("transform", `translate(${centerX}, ${centerY})`)
           .attr("fill", "none")
           .attr("stroke", db === 0 ? "hsl(240 5% 35%)" : "hsl(240 5% 20%)")
           .attr("stroke-width", db === 0 ? 1.5 : 0.5)
           .attr("stroke-dasharray", db === 0 ? "none" : "3,3");
 
-        // dB label
+        // dB label on left side
         g.append("text")
           .attr("x", centerX - r - 8)
           .attr("y", centerY + 4)
@@ -87,13 +83,14 @@ export default function TakeoffAngle({ data = [] }) {
       }
     });
 
-    // Elevation angle lines: 0°, 15°, 30°, 45°, 60°, 75°, 90°
-    [0, 15, 30, 45, 60, 75, 90].forEach(angle => {
-      // Convert elevation angle to polar coordinates
-      // 0° = horizon (pointing right), 90° = zenith (pointing up)
-      const angleRad = (90 - angle) * Math.PI / 180;
-      const x = centerX + radius * Math.cos(angleRad);
-      const y = centerY - radius * Math.sin(angleRad);
+    // Elevation angle grid lines: 0° (horizon/right), 90° (zenith/up)
+    [0, 15, 30, 45, 60, 75, 90].forEach(elev => {
+      // In this coordinate system:
+      // - 0° elevation = pointing right = angle 0 from positive X axis
+      // - 90° elevation = pointing up = angle 90° from positive X axis
+      const angleFromX = elev * Math.PI / 180;  // Convert elevation to radians
+      const x = centerX + radius * Math.cos(angleFromX);
+      const y = centerY - radius * Math.sin(angleFromX);
       
       // Radial line
       g.append("line")
@@ -101,71 +98,64 @@ export default function TakeoffAngle({ data = [] }) {
         .attr("y1", centerY)
         .attr("x2", x)
         .attr("y2", y)
-        .attr("stroke", angle % 30 === 0 ? "hsl(240 5% 30%)" : "hsl(240 5% 20%)")
-        .attr("stroke-width", angle % 30 === 0 ? 1 : 0.5);
+        .attr("stroke", elev % 30 === 0 ? "hsl(240 5% 30%)" : "hsl(240 5% 20%)")
+        .attr("stroke-width", elev % 30 === 0 ? 1 : 0.5);
 
       // Angle label
-      const labelR = radius + 20;
-      const labelX = centerX + labelR * Math.cos(angleRad);
-      const labelY = centerY - labelR * Math.sin(angleRad);
+      const labelR = radius + 22;
+      const labelX = centerX + labelR * Math.cos(angleFromX);
+      const labelY = centerY - labelR * Math.sin(angleFromX);
       
       g.append("text")
         .attr("x", labelX)
-        .attr("y", labelY + 4)
-        .attr("text-anchor", "middle")
+        .attr("y", labelY + (elev === 90 ? -5 : 4))
+        .attr("text-anchor", elev === 90 ? "middle" : (elev === 0 ? "start" : "middle"))
         .attr("fill", "hsl(240 5% 60%)")
         .attr("font-size", "11px")
         .attr("font-family", "JetBrains Mono, monospace")
-        .text(`${angle}°`);
+        .text(`${elev}°`);
     });
 
     // Plot elevation pattern
     if (data.length > 0) {
       const maxGain = Math.max(...data.map(d => d.gain_total));
-      const minGain = Math.min(...data.map(d => d.gain_total));
       const peakPoint = data.find(d => d.gain_total === maxGain);
       const peakElevation = peakPoint?.elevation || 0;
 
-      // Normalize gains to 0-1 range for radius
       const normalizeGain = (gain) => {
         const dbFromMax = gain - maxGain;
-        return Math.max(0, 1 + dbFromMax / 25); // 25dB range
+        return Math.max(0, 1 + dbFromMax / 25);
       };
 
-      // Create path data points
-      // 0° elevation = horizon (pointing right), 90° = zenith (pointing up)
+      // Build path data - elevation 0° = right, 90° = up
       const pathData = data
         .filter(d => d.elevation >= 0 && d.elevation <= 90)
         .map(d => {
-          const angleRad = (90 - d.elevation) * Math.PI / 180;
+          const angleFromX = d.elevation * Math.PI / 180;
           const r = radius * normalizeGain(d.gain_total);
           return {
-            x: centerX + r * Math.cos(angleRad),
-            y: centerY - r * Math.sin(angleRad),
+            x: centerX + r * Math.cos(angleFromX),
+            y: centerY - r * Math.sin(angleFromX),
             elevation: d.elevation,
             gain: d.gain_total
           };
         });
 
-      // Add origin point to close the shape
-      pathData.unshift({ x: centerX, y: centerY, elevation: 0, gain: minGain });
-      pathData.push({ x: centerX, y: centerY, elevation: 90, gain: minGain });
+      // Add center point at start and end to close the shape
+      pathData.unshift({ x: centerX, y: centerY });
+      pathData.push({ x: centerX, y: centerY });
 
-      // Draw filled pattern
-      const lineGenerator = d3.line()
-        .x(d => d.x)
-        .y(d => d.y)
-        .curve(d3.curveCardinal.tension(0.3));
-
-      // Fill area
+      // Filled area
+      const lineGen = d3.line().x(d => d.x).y(d => d.y).curve(d3.curveCardinal.tension(0.3));
+      
       g.append("path")
         .datum(pathData)
-        .attr("d", lineGenerator)
-        .attr("fill", "rgba(16, 185, 129, 0.25)")
+        .attr("d", lineGen)
+        .attr("fill", "rgba(16, 185, 129, 0.3)")
         .attr("stroke", "none");
 
-      // Outline
-      const outlineData = pathData.slice(1, -1); // Remove origin points for outline
+      // Pattern outline (skip center points)
+      const outlineData = pathData.slice(1, -1);
       g.append("path")
         .datum(outlineData)
         .attr("d", d3.line().x(d => d.x).y(d => d.y).curve(d3.curveCardinal.tension(0.3)))
@@ -175,61 +165,58 @@ export default function TakeoffAngle({ data = [] }) {
 
       // Mark peak take-off angle
       if (peakPoint && peakElevation > 0) {
-        const peakAngleRad = (90 - peakElevation) * Math.PI / 180;
+        const peakAngle = peakElevation * Math.PI / 180;
         const peakR = radius * normalizeGain(peakPoint.gain_total);
-        const peakX = centerX + peakR * Math.cos(peakAngleRad);
-        const peakY = centerY - peakR * Math.sin(peakAngleRad);
+        const peakX = centerX + peakR * Math.cos(peakAngle);
+        const peakY = centerY - peakR * Math.sin(peakAngle);
 
-        // Dashed line from center to peak
+        // Dashed line to peak
         g.append("line")
           .attr("x1", centerX)
           .attr("y1", centerY)
           .attr("x2", peakX)
           .attr("y2", peakY)
           .attr("stroke", "#10b981")
-          .attr("stroke-width", 1.5)
+          .attr("stroke-width", 2)
           .attr("stroke-dasharray", "6,4");
 
         // Peak marker
         g.append("circle")
           .attr("cx", peakX)
           .attr("cy", peakY)
-          .attr("r", 7)
+          .attr("r", 8)
           .attr("fill", "#10b981")
           .attr("stroke", "#fff")
           .attr("stroke-width", 2);
 
-        // Arrow annotation pointing to take-off angle
-        const arrowAngleRad = (90 - peakElevation) * Math.PI / 180;
-        const arrowR = radius + 45;
-        const arrowX = centerX + arrowR * Math.cos(arrowAngleRad);
-        const arrowY = centerY - arrowR * Math.sin(arrowAngleRad);
-        
+        // Peak label
+        const labelAngle = peakElevation * Math.PI / 180;
+        const labelR = radius + 50;
         g.append("text")
-          .attr("x", arrowX)
-          .attr("y", arrowY)
+          .attr("x", centerX + labelR * Math.cos(labelAngle))
+          .attr("y", centerY - labelR * Math.sin(labelAngle))
           .attr("text-anchor", "middle")
           .attr("fill", "#10b981")
-          .attr("font-size", "12px")
+          .attr("font-size", "13px")
           .attr("font-weight", "bold")
           .attr("font-family", "JetBrains Mono, monospace")
-          .text(`↑ ${peakElevation}°`);
+          .text(`← ${peakElevation}°`);
       }
 
-      // Title with stats
+      // Title
       svg.append("text")
         .attr("x", centerX)
-        .attr("y", 25)
+        .attr("y", 28)
         .attr("text-anchor", "middle")
         .attr("fill", "#10b981")
-        .attr("font-size", "20px")
+        .attr("font-size", "22px")
         .attr("font-weight", "600")
         .attr("font-family", "JetBrains Mono, monospace")
         .text(`Take-off Angle: ${peakElevation.toFixed(1)}°`);
 
       svg.append("text")
         .attr("x", centerX)
-        .attr("y", 48)
+        .attr("y", 50)
         .attr("text-anchor", "middle")
         .attr("fill", "hsl(240 5% 55%)")
         .attr("font-size", "13px")
@@ -237,10 +224,9 @@ export default function TakeoffAngle({ data = [] }) {
         .text(`Peak Gain: ${maxGain.toFixed(1)} dB`);
 
     } else {
-      // No data message
       svg.append("text")
         .attr("x", centerX)
-        .attr("y", 35)
+        .attr("y", 40)
         .attr("text-anchor", "middle")
         .attr("fill", "hsl(240 5% 45%)")
         .attr("font-size", "14px")
