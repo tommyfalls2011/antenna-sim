@@ -53,8 +53,11 @@ export default function Dashboard() {
   const [sweepStartInput, setSweepStartInput] = useState("140");
   const [sweepEndInput, setSweepEndInput] = useState("148");
   const [useInches, setUseInches] = useState(false);
+  const [useJustInches, setUseJustInches] = useState(false);
   const [freqInput, setFreqInput] = useState("144.0");
   const [heightInput, setHeightInput] = useState("10.0");
+  const [gammaEnabled, setGammaEnabled] = useState(false);
+  const [gammaResult, setGammaResult] = useState(null);
 
   // Unit conversion helpers
   const toDisplayUnit = useCallback((meters) => {
