@@ -1118,6 +1118,7 @@ async def calculate_gamma_match(request: GammaMatchRequest):
         X_a=request.impedance_imag,
         freq_mhz=request.frequency_mhz,
         d_elem=request.element_diameter_m,
+        half_length=request.element_half_length_m,
         d_rod=request.rod_diameter_m,
         z0=request.z0_target
     )
