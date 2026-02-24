@@ -32,6 +32,8 @@ SPEED_OF_LIGHT = 299792458.0  # m/s
 MU_0 = 4 * np.pi * 1e-7  # Permeability of free space
 EPSILON_0 = 8.854187817e-12  # Permittivity of free space
 Z0_FREE = 376.730313668  # Free space impedance (ohms)
+MIN_FREQ_MHZ = 25  # Minimum frequency (MHz)
+MAX_FREQ_MHZ = 450  # Maximum frequency (MHz)
 
 # ============= MODELS (MMANA-GAL Style) =============
 
@@ -890,6 +892,10 @@ async def calculate_antenna(request: CalculationRequest):
     if len(design.wires) == 0:
         raise HTTPException(status_code=400, detail="No wire elements defined")
     
+    # Validate frequency range
+    if design.frequency < MIN_FREQ_MHZ or design.frequency > MAX_FREQ_MHZ:
+        raise HTTPException(status_code=400, detail=f"Frequency must be between {MIN_FREQ_MHZ} and {MAX_FREQ_MHZ} MHz")
+    
     wires = [WireElement(**w) if isinstance(w, dict) else w for w in design.wires]
     
     sources = design.sources
@@ -906,7 +912,11 @@ async def calculate_antenna(request: CalculationRequest):
     results = []
     
     if request.freq_start and request.freq_end:
-        freqs = np.linspace(request.freq_start, request.freq_end, request.freq_steps)
+        # Validate sweep range
+        freq_start = max(MIN_FREQ_MHZ, min(request.freq_start, MAX_FREQ_MHZ))
+        freq_end = max(MIN_FREQ_MHZ, min(request.freq_end, MAX_FREQ_MHZ))
+        
+        freqs = np.linspace(freq_start, freq_end, request.freq_steps)
         for freq in freqs:
             calc = MMANACalculator(freq, wires, sources, loads, design.height, 
                                    design.ground_type, design.ground_conductivity,
@@ -922,6 +932,9 @@ async def calculate_antenna(request: CalculationRequest):
 
 @api_router.get("/presets/{preset_type}")
 async def get_preset(preset_type: str, frequency: float = 144.0, elements: int = 3):
+    # Validate frequency range
+    frequency = max(MIN_FREQ_MHZ, min(frequency, MAX_FREQ_MHZ))
+    
     if preset_type == "yagi":
         wires = create_yagi_preset(frequency, elements)
     elif preset_type == "dipole":
@@ -937,7 +950,8 @@ async def get_preset(preset_type: str, frequency: float = 144.0, elements: int =
     
     return {
         "wires": [w.model_dump() for w in wires],
-        "sources": [{"wire_id": driven_wire.id, "position": 0.5, "voltage": 1.0, "phase": 0.0}]
+        "sources": [{"wire_id": driven_wire.id, "position": 0.5, "voltage": 1.0, "phase": 0.0}],
+        "frequency_range": {"min": MIN_FREQ_MHZ, "max": MAX_FREQ_MHZ}
     }
 
 app.include_router(api_router)
