@@ -63,15 +63,22 @@ export default function Dashboard() {
   const toDisplayUnit = useCallback((meters) => {
     if (useInches) {
       const totalInches = meters * METER_TO_INCH;
+      if (useJustInches) {
+        return totalInches.toFixed(3);
+      }
       const feet = Math.floor(totalInches / 12);
       const inches = (totalInches % 12).toFixed(3);
       return `${feet}' ${inches}"`;
     }
     return meters.toFixed(3);
-  }, [useInches]);
+  }, [useInches, useJustInches]);
 
   const fromDisplayUnit = useCallback((value) => {
     if (useInches) {
+      if (useJustInches) {
+        const num = parseFloat(value.replace(/["']/g, '')) || 0;
+        return num * INCH_TO_METER;
+      }
       // Parse ft-in format like "32' 9.701"" or just inches "393.701"
       const ftInMatch = value.match(/(\d+)'\s*(\d+\.?\d*)"/);
       if (ftInMatch) {
@@ -84,22 +91,30 @@ export default function Dashboard() {
       return num * INCH_TO_METER;
     }
     return parseFloat(value) || 0;
-  }, [useInches]);
+  }, [useInches, useJustInches]);
 
-  // For element dimensions - ft-in when in imperial mode
+  // For element dimensions - ft-in or inches when in imperial mode
   const toElementDisplay = useCallback((meters) => {
     if (useInches) {
       const totalInches = meters * METER_TO_INCH;
+      if (useJustInches) {
+        const sign = totalInches < 0 ? '-' : '';
+        return `${sign}${Math.abs(totalInches).toFixed(3)}"`;
+      }
       const feet = Math.floor(Math.abs(totalInches) / 12);
       const inches = (Math.abs(totalInches) % 12).toFixed(3);
       const sign = totalInches < 0 ? '-' : '';
       return feet > 0 ? `${sign}${feet}' ${inches}"` : `${sign}${inches}"`;
     }
     return meters.toFixed(3);
-  }, [useInches]);
+  }, [useInches, useJustInches]);
 
   const fromElementDisplay = useCallback((value) => {
     if (useInches) {
+      if (useJustInches) {
+        const num = parseFloat(value.replace(/["']/g, '')) || 0;
+        return num * INCH_TO_METER;
+      }
       // Parse ft-in format like "17' 2.5"" or just "206.5"" or "206.5"
       const ftInMatch = value.match(/(-?\d+)'\s*(\d+\.?\d*)[""]?/);
       if (ftInMatch) {
@@ -113,10 +128,10 @@ export default function Dashboard() {
       return num * INCH_TO_METER;
     }
     return parseFloat(value) || 0;
-  }, [useInches]);
+  }, [useInches, useJustInches]);
 
-  const elementUnitLabel = useInches ? "ft-in" : "m";
-  const heightUnitLabel = useInches ? "ft-in" : "m";
+  const elementUnitLabel = useInches ? (useJustInches ? "in" : "ft-in") : "m";
+  const heightUnitLabel = useInches ? (useJustInches ? "in" : "ft-in") : "m";
   const radiusUnitLabel = useInches ? "in" : "mm";
 
   // Scale elements to new frequency
