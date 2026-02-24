@@ -680,6 +680,86 @@ export default function Dashboard() {
               </CardContent>
             </Card>
 
+            {/* Gamma Match */}
+            <Card className="bg-card border-border/50">
+              <CardHeader className="pb-3">
+                <div className="flex items-center justify-between">
+                  <CardTitle className="text-sm font-heading flex items-center gap-2">
+                    <Zap className="w-4 h-4 text-yellow-500" />
+                    Gamma Match
+                  </CardTitle>
+                  <Switch
+                    checked={gammaEnabled}
+                    onCheckedChange={setGammaEnabled}
+                    data-testid="gamma-toggle"
+                  />
+                </div>
+              </CardHeader>
+              {gammaEnabled && (
+                <CardContent className="space-y-3 pt-0">
+                  {gammaResult ? (
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <span className="text-[10px] uppercase tracking-wider text-muted-foreground block">Rod Length</span>
+                          <span className="font-mono text-sm text-foreground" data-testid="gamma-rod-length">
+                            {useInches
+                              ? (useJustInches
+                                  ? `${(gammaResult.rod_length_m * METER_TO_INCH).toFixed(2)}"`
+                                  : (() => { const ti = gammaResult.rod_length_m * METER_TO_INCH; const ft = Math.floor(ti/12); const inch = (ti%12).toFixed(2); return ft > 0 ? `${ft}' ${inch}"` : `${inch}"`; })()
+                                )
+                              : `${(gammaResult.rod_length_m * 100).toFixed(1)} cm`
+                            }
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[10px] uppercase tracking-wider text-muted-foreground block">Spacing</span>
+                          <span className="font-mono text-sm text-foreground" data-testid="gamma-spacing">
+                            {useInches
+                              ? `${(gammaResult.rod_spacing_m * METER_TO_INCH).toFixed(2)}"`
+                              : `${(gammaResult.rod_spacing_m * 100).toFixed(1)} cm`
+                            }
+                          </span>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <span className="text-[10px] uppercase tracking-wider text-muted-foreground block">Capacitor</span>
+                          <span className="font-mono text-sm text-foreground" data-testid="gamma-capacitor">
+                            {gammaResult.capacitor_pF.toFixed(1)} pF
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[10px] uppercase tracking-wider text-muted-foreground block">Step-up</span>
+                          <span className="font-mono text-sm text-foreground">
+                            {gammaResult.step_up_ratio.toFixed(3)}:1
+                          </span>
+                        </div>
+                      </div>
+                      <div className="border-t border-border/50 pt-2 flex items-center justify-between">
+                        <div>
+                          <span className="text-[10px] uppercase tracking-wider text-muted-foreground block">Matched Z</span>
+                          <span className="font-mono text-sm text-green-400" data-testid="gamma-matched-z">
+                            {gammaResult.z_matched_real.toFixed(1)} {gammaResult.z_matched_imag >= 0 ? '+' : '-'} j{Math.abs(gammaResult.z_matched_imag).toFixed(1)} Ω
+                          </span>
+                        </div>
+                        <div className="text-right">
+                          <span className="text-[10px] uppercase tracking-wider text-muted-foreground block">Matched SWR</span>
+                          <span className="font-mono text-lg font-bold text-green-400" data-testid="gamma-matched-swr">
+                            {gammaResult.swr_matched.toFixed(2)}:1
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-muted-foreground text-center py-2">
+                      Run calculation to compute gamma match
+                    </p>
+                  )}
+                </CardContent>
+              )}
+            </Card>
+
             {/* Calculate Button */}
             <div className="space-y-3">
               <Button 
