@@ -255,6 +255,13 @@ export default function Dashboard() {
     }
   }, [gammaEnabled]);
 
+  // Clear stale results when design changes so user knows to recalculate
+  useEffect(() => {
+    setResults(null);
+    setSweepResults([]);
+    setGammaResult(null);
+  }, [design.wires]);
+
   // Calculate antenna
   const calculate = useCallback(async (sweep = false) => {
     if (design.wires.length === 0) {
