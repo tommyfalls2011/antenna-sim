@@ -443,10 +443,19 @@ export default function Dashboard() {
                     <span className="text-xs text-muted-foreground font-mono">m</span>
                     <Switch
                       checked={useInches}
-                      onCheckedChange={setUseInches}
+                      onCheckedChange={(v) => { setUseInches(v); if (!v) setUseJustInches(false); }}
                       data-testid="unit-toggle"
                     />
                     <span className="text-xs text-muted-foreground font-mono">in</span>
+                    {useInches && (
+                      <button
+                        className={`ml-1 px-2 py-0.5 rounded text-[10px] font-mono border transition-colors ${useJustInches ? 'bg-primary text-primary-foreground border-primary' : 'bg-muted text-muted-foreground border-border hover:border-primary/50'}`}
+                        onClick={() => setUseJustInches(!useJustInches)}
+                        data-testid="inches-only-toggle"
+                      >
+                        {useJustInches ? 'in' : 'ft-in'}
+                      </button>
+                    )}
                   </div>
                 </div>
               </CardHeader>
