@@ -357,6 +357,34 @@ export default function Dashboard() {
     if (selectedWire === wireId) setSelectedWire(null);
   }, [selectedWire]);
 
+  // Move wire in element list (reorder on boom)
+  const moveWire = useCallback((fromIdx, toIdx) => {
+    if (toIdx < 0 || toIdx >= design.wires.length) return;
+    setDesign(prev => {
+      const wires = [...prev.wires];
+      const [moved] = wires.splice(fromIdx, 1);
+      wires.splice(toIdx, 0, moved);
+      // Reassign boom positions to match new display order
+      const xPositions = prev.wires.map(w => w.x1).sort((a, b) => a - b);
+      const updatedWires = wires.map((wire, i) => ({
+        ...wire, x1: xPositions[i], x2: xPositions[i],
+      }));
+      return { ...prev, wires: updatedWires };
+    });
+  }, [design.wires.length]);
+
+  // Drag state for element reorder
+  const [dragIdx, setDragIdx] = useState(null);
+
+  // Get element label: R1, R2, D1, DIR1, DIR2 etc.
+  const getElementLabel = useCallback((wire) => {
+    const prefix = wire.element_type === 'reflector' ? 'R' :
+                   wire.element_type === 'driven' ? 'D' : 'DIR';
+    const sameType = design.wires.filter(w => w.element_type === wire.element_type);
+    const num = sameType.indexOf(wire) + 1;
+    return `${prefix}${num}`;
+  }, [design.wires]);
+
   // Update wire
   const updateWire = useCallback((wireId, updates) => {
     setDesign(prev => ({
