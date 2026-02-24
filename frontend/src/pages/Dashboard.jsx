@@ -280,7 +280,7 @@ export default function Dashboard() {
         ...(sweep ? { 
           freq_start: Math.max(MIN_FREQ, Math.min(sweepStart, MAX_FREQ)), 
           freq_end: Math.max(MIN_FREQ, Math.min(sweepEnd, MAX_FREQ)), 
-          freq_steps: 51 
+          freq_steps: 401 
         } : {})
       };
 
