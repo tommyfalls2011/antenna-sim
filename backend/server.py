@@ -674,23 +674,23 @@ class MMANACalculator:
                 gain_total=gain_total
             ))
         
-        # Vertical/elevation pattern at azimuth 0 (front direction)
-        # Shows the take-off angle pattern with ground reflection lobes
-        for el in range(0, 91, 1):
-            E_theta, E_phi = self._calculate_far_field(I_vector, max(el, 0.1), 0)
-            power_v = np.abs(E_theta)**2
-            power_h = np.abs(E_phi)**2
-            power_total = power_v + power_h
-            
-            gain_total = 10 * np.log10(max(power_total / P_ref, 1e-30))
-            
-            far_field_v.append(FarFieldPoint(
-                azimuth=0,
-                elevation=el,
-                gain_v=10 * np.log10(max(power_v / P_ref, 1e-30)),
-                gain_h=10 * np.log10(max(power_h / P_ref, 1e-30)),
-                gain_total=gain_total
-            ))
+        # Vertical/elevation pattern — compute BOTH forward (az=0) and back (az=180)
+        for az_dir in [0, 180]:
+            for el in range(0, 91, 1):
+                E_theta, E_phi = self._calculate_far_field(I_vector, max(el, 0.1), az_dir)
+                power_v = np.abs(E_theta)**2
+                power_h = np.abs(E_phi)**2
+                power_total = power_v + power_h
+                
+                gain_total = 10 * np.log10(max(power_total / P_ref, 1e-30))
+                
+                far_field_v.append(FarFieldPoint(
+                    azimuth=az_dir,
+                    elevation=el,
+                    gain_v=10 * np.log10(max(power_v / P_ref, 1e-30)),
+                    gain_h=10 * np.log10(max(power_h / P_ref, 1e-30)),
+                    gain_total=gain_total
+                ))
         
         # Calculate actual gain at peak direction (dBi)
         E_front_t, E_front_p = self._calculate_far_field(I_vector, max_elevation, 0)

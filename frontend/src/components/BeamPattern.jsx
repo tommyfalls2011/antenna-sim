@@ -90,7 +90,7 @@ export default function BeamPattern({ data = [] }) {
       const maxGain = Math.max(...data.map(d => d.gain_total));
       
       const polarLine = d3.lineRadial()
-        .angle(d => (d.azimuth - 90) * Math.PI / 180)
+        .angle(d => d.azimuth * Math.PI / 180)
         .radius(d => {
           const normalizedDb = d.gain_total - maxGain;
           return radius * Math.max(0, 1 + normalizedDb / 30);
@@ -115,12 +115,12 @@ export default function BeamPattern({ data = [] }) {
       // Max gain marker
       const maxPoint = data.find(d => d.gain_total === maxGain);
       if (maxPoint) {
-        const rad = (maxPoint.azimuth - 90) * Math.PI / 180;
+        const azRad = maxPoint.azimuth * Math.PI / 180;
         const r = radius;
         
         chartGroup.append("circle")
-          .attr("cx", Math.cos(rad) * r)
-          .attr("cy", Math.sin(rad) * r)
+          .attr("cx", Math.sin(azRad) * r)
+          .attr("cy", -Math.cos(azRad) * r)
           .attr("r", 5)
           .attr("fill", "#06b6d4")
           .attr("stroke", "#fff")
