@@ -135,6 +135,25 @@ class CalculationResult(BaseModel):
     far_field_v: List[FarFieldPoint] = []
     smith_chart_point: Dict[str, float] = {}
 
+class GammaMatchRequest(BaseModel):
+    impedance_real: float
+    impedance_imag: float
+    frequency_mhz: float
+    element_diameter_m: float
+    rod_diameter_m: Optional[float] = None
+    z0_target: float = 50.0
+
+class GammaMatchResult(BaseModel):
+    rod_length_m: float
+    rod_spacing_m: float
+    rod_diameter_m: float
+    capacitor_pF: float
+    swr_matched: float
+    z_matched_real: float
+    z_matched_imag: float
+    step_up_ratio: float
+    z_gamma_ohms: float
+
 # ============= MMANA-GAL STYLE CALCULATION ENGINE =============
 
 class MMANACalculator:
