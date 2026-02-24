@@ -313,7 +313,7 @@ class MMANACalculator:
     def _impedance_thin_wire(self, pulse_m: dict, pulse_n: dict) -> complex:
         """
         Calculate impedance matrix element using induced EMF method.
-        This follows MININEC-3 approach used in MMANA-GAL.
+        Based on standard thin-wire antenna theory.
         """
         # Distance between pulse centers
         dx = pulse_m['x'] - pulse_n['x']
@@ -323,67 +323,68 @@ class MMANACalculator:
         
         L_m = pulse_m['length']
         L_n = pulse_n['length']
-        a = pulse_m['radius']
+        a_m = pulse_m['radius']
+        a_n = pulse_n['radius']
         
-        # Dot product of wire directions (for parallel wires)
+        # Dot product of wire directions
         dot = (pulse_m['ux'] * pulse_n['ux'] + 
                pulse_m['uy'] * pulse_n['uy'] + 
                pulse_m['uz'] * pulse_n['uz'])
         
-        if r < 1e-10:
-            # Self impedance - King-Middleton formula
-            # Ω = 2*ln(L/a) - 1 for thin wire
-            omega_factor = 2 * np.log(L_m / a) - 1
+        k = self.k
+        eta = Z0_FREE  # Free space impedance ~377 ohms
+        
+        if r < L_m * 0.1:  # Self or very close - use self-impedance formula
+            # Self impedance using standard dipole formula
+            # For a short dipole segment: Z = R_rad + jX
             
-            # Self impedance of short dipole
-            Z_self = 1j * Z0_FREE * self.k * L_m / (2 * np.pi) * omega_factor
+            # Effective radius for self term
+            a = (a_m + a_n) / 2
+            L = (L_m + L_n) / 2
             
-            # Add radiation resistance
-            R_rad = 20 * (self.k * L_m)**2
-            Z_self += R_rad
-            
-            return Z_self
-        
-        # Mutual impedance using simplified EMF method
-        # Based on sinusoidal current distribution assumption
-        
-        # Phase term
-        phase = np.exp(-1j * self.k * r)
-        
-        # Mutual impedance (simplified induced EMF)
-        # Z_mn = jωμ/(4π) * ∫∫ G(r) * (I_m · I_n) dl_m dl_n
-        
-        G = phase / (4 * np.pi * r)
-        
-        # For parallel or near-parallel segments
-        Z_mutual = 1j * self.omega * MU_0 * L_m * L_n * G * abs(dot)
-        
-        # Ground reflection (image theory)
-        if self.ground_type != "free_space":
-            z_image = -pulse_n['z']
-            dz_img = pulse_m['z'] - z_image
-            r_img = np.sqrt(dx**2 + dy**2 + dz_img**2)
-            
-            if self.ground_type == "perfect":
-                # Perfect ground: full reflection with phase reversal
-                reflection_coef = -1.0
+            # Radiation resistance of short dipole
+            # R_rad = 20 * (k*L)^2 for very short dipole
+            # For longer segments, use improved formula
+            kL = k * L
+            if kL < 0.5:
+                R_rad = 20.0 * kL**2
             else:
-                # Real ground: Fresnel reflection coefficient (simplified)
-                # For horizontal polarization near ground
-                epsilon_r = self.ground_permittivity - 1j * self.ground_conductivity / (self.omega * EPSILON_0)
-                sin_theta = pulse_m['z'] / r_img if r_img > 0 else 1
-                cos_theta = np.sqrt(1 - sin_theta**2)
-                
-                # Simplified reflection coefficient
-                reflection_coef = (sin_theta - np.sqrt(epsilon_r - cos_theta**2)) / \
-                                  (sin_theta + np.sqrt(epsilon_r - cos_theta**2))
-                reflection_coef = float(np.real(reflection_coef))
+                # Better approximation for longer segments
+                R_rad = 20.0 * kL**2 * (1 + kL**2 / 12)
             
-            if r_img > 1e-10:
-                G_img = np.exp(-1j * self.k * r_img) / (4 * np.pi * r_img)
-                Z_mutual += reflection_coef * 1j * self.omega * MU_0 * L_m * L_n * G_img * abs(dot)
-        
-        return Z_mutual
+            # Reactance using thin-wire approximation
+            # X = (eta / (2*pi)) * k * L * (ln(L/a) - 1)
+            Omega = 2 * np.log(L / a)  # Antenna thickness factor
+            X = (eta / (2 * np.pi)) * kL * (Omega - 1)
+            
+            # Loss resistance (skin effect approximation)
+            # R_loss = Rs * L / (2*pi*a) where Rs = sqrt(omega*mu/(2*sigma))
+            sigma_copper = 5.8e7  # Copper conductivity
+            Rs = np.sqrt(self.omega * MU_0 / (2 * sigma_copper))
+            R_loss = Rs * L / (2 * np.pi * a)
+            
+            Z_self = (R_rad + R_loss) + 1j * X
+            return Z_self
+            
+        else:
+            # Mutual impedance using induced EMF method
+            # Simplified formula for parallel thin wires
+            
+            kr = k * r
+            
+            # Psi functions (real and imaginary parts)
+            if kr > 0.01:
+                psi_r = np.cos(kr) / r
+                psi_i = -np.sin(kr) / r
+            else:
+                # Small argument expansion
+                psi_r = (1 - kr**2/2) / r
+                psi_i = -kr / r
+            
+            # Mutual impedance for parallel segments
+            Z_mutual = (1j * eta * k * L_m * L_n / (4 * np.pi)) * (psi_r + 1j * psi_i) * abs(dot)
+            
+            return Z_mutual
     
     def _build_impedance_matrix(self) -> np.ndarray:
         """Build the impedance matrix [Z] using MININEC-3 method"""
