@@ -246,6 +246,15 @@ export default function Dashboard() {
     }
   }, [gammaEnabled, design.wires]);
 
+  // Recompute gamma when toggled on with existing results
+  useEffect(() => {
+    if (gammaEnabled && results) {
+      computeGammaMatch(results);
+    } else if (!gammaEnabled) {
+      setGammaResult(null);
+    }
+  }, [gammaEnabled]);
+
   // Calculate antenna
   const calculate = useCallback(async (sweep = false) => {
     if (design.wires.length === 0) {
