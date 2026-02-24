@@ -96,6 +96,40 @@ export default function Dashboard() {
   const unitLabel = useInches ? "ft-in" : "m";
   const radiusUnitLabel = useInches ? "in" : "mm";
 
+  // Scale elements to new frequency
+  const scaleElementsToFreq = useCallback(() => {
+    if (design.wires.length === 0) {
+      toast.error("No elements to scale");
+      return;
+    }
+    
+    // Calculate wavelength ratio
+    const newWavelength = 299792458 / (design.frequency * 1e6);
+    
+    // Find the original wavelength based on current driven element length
+    // Driven element is typically ~0.47λ
+    const drivenWire = design.wires.find(w => w.element_type === "driven") || design.wires[0];
+    const currentDrivenLength = Math.abs(drivenWire.y2 - drivenWire.y1);
+    const estimatedOldWavelength = currentDrivenLength / 0.47;
+    
+    const scaleFactor = newWavelength / estimatedOldWavelength;
+    
+    // Scale all wire dimensions
+    const scaledWires = design.wires.map(wire => ({
+      ...wire,
+      x1: wire.x1 * scaleFactor,
+      x2: wire.x2 * scaleFactor,
+      y1: wire.y1 * scaleFactor,
+      y2: wire.y2 * scaleFactor,
+      z1: wire.z1 * scaleFactor,
+      z2: wire.z2 * scaleFactor,
+      radius: wire.radius * scaleFactor,
+    }));
+    
+    setDesign(prev => ({ ...prev, wires: scaledWires }));
+    toast.success(`Elements scaled to ${design.frequency} MHz (λ = ${newWavelength.toFixed(2)}m)`);
+  }, [design.frequency, design.wires]);
+
   // Load preset on antenna type change
   const loadPreset = useCallback(async (type, freq, elements = 3) => {
     // Clamp frequency to valid range
