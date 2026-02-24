@@ -123,7 +123,11 @@ export default function AntennaTopView({
           .attr("fill", color);
       });
 
-      // Element label
+      // Element label (per-type numbering: R1, R2, D1, DIR1, DIR2...)
+      const prefix = wire.element_type === 'reflector' ? 'R' :
+                     wire.element_type === 'driven' ? 'D' : 'DIR';
+      const sameType = wires.filter(w => w.element_type === wire.element_type);
+      const typeNum = sameType.indexOf(wire) + 1;
       wiresGroup.append("text")
         .attr("x", xScale(wire.x1))
         .attr("y", yScale(wire.y2) - 10)
@@ -131,7 +135,7 @@ export default function AntennaTopView({
         .attr("fill", color)
         .attr("font-size", "10px")
         .attr("font-family", "JetBrains Mono, monospace")
-        .text(`${wire.element_type[0].toUpperCase()}${idx + 1}`);
+        .text(`${prefix}${typeNum}`);
     });
 
     // Current distribution overlay
