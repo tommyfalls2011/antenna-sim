@@ -291,192 +291,193 @@ class MMANACalculator:
         
         self.n_pulses = len(self.pulses)
     
-    def _psi_function(self, r: float, a: float, l: float) -> complex:
+    def _wire_length(self, wire):
+        """Calculate wire element length"""
+        dx = wire.x2 - wire.x1
+        dy = wire.y2 - wire.y1
+        dz = wire.z2 - wire.z1
+        return np.sqrt(dx*dx + dy*dy + dz*dz)
+
+    def _wire_center(self, wire):
+        """Get wire element center point"""
+        return ((wire.x1 + wire.x2) / 2, (wire.y1 + wire.y2) / 2, (wire.z1 + wire.z2) / 2)
+
+    def _wire_direction(self, wire):
+        """Get wire element direction unit vector"""
+        dx = wire.x2 - wire.x1
+        dy = wire.y2 - wire.y1
+        dz = wire.z2 - wire.z1
+        L = np.sqrt(dx*dx + dy*dy + dz*dz)
+        if L < 1e-10:
+            return (0, 0, 1)
+        return (dx / L, dy / L, dz / L)
+
+    def _element_separation(self, wire_a, wire_b):
+        """Calculate perpendicular separation and axial offset between two parallel elements"""
+        ca = self._wire_center(wire_a)
+        cb = self._wire_center(wire_b)
+        ua = self._wire_direction(wire_a)
+
+        vx = cb[0] - ca[0]
+        vy = cb[1] - ca[1]
+        vz = cb[2] - ca[2]
+
+        offset = vx * ua[0] + vy * ua[1] + vz * ua[2]
+
+        v_sq = vx * vx + vy * vy + vz * vz
+        d = np.sqrt(max(v_sq - offset * offset, 1e-12))
+        return d, offset
+
+    def _emf_self_impedance(self, half_length, radius):
         """
-        Thin-wire kernel (Pocklington equation).
-        Approximation for self-term and mutual impedance.
+        Self-impedance of a center-fed thin dipole using the Induced EMF method.
+        
+        Z = (j * eta / (4*pi*sin^2(kh))) * integral_{-h}^{h} sin(k(h-|z|)) *
+            [exp(-jkR1)/R1 + exp(-jkR2)/R2 - 2*cos(kh)*exp(-jkR0)/R0] dz
+        
+        For a half-wave dipole (h=lambda/4), this gives Z ~ 73 + j42 ohms.
         """
-        if r < a:
-            r = a  # Minimum distance is wire radius
-        
-        # Extended thin-wire kernel
-        kr = self.k * r
-        
-        if kr < 0.01:
-            # Small argument approximation
-            psi = 1 - 1j * kr - kr**2 / 2
-        else:
-            psi = np.exp(-1j * kr)
-        
-        return psi / (4 * np.pi * r)
-    
-    def _impedance_thin_wire(self, pulse_m: dict, pulse_n: dict) -> complex:
-        """
-        Calculate impedance matrix element using proper thin-wire kernel.
-        Based on Pocklington's equation for thin wire antennas.
-        
-        For a half-wave dipole, this should produce:
-        - Z ≈ 73 + j42 ohms at resonance
-        """
-        # Distance between segment centers
-        dx = pulse_m['x'] - pulse_n['x']
-        dy = pulse_m['y'] - pulse_n['y']
-        dz = pulse_m['z'] - pulse_n['z']
-        r = np.sqrt(dx**2 + dy**2 + dz**2)
-        
-        L_m = pulse_m['length']
-        L_n = pulse_n['length']
-        a = (pulse_m['radius'] + pulse_n['radius']) / 2
-        
         k = self.k
-        eta = Z0_FREE  # ~377 ohms
-        
-        # Check if segments are on same wire and direction
-        same_wire = pulse_m['wire_id'] == pulse_n['wire_id']
-        
-        # Dot product of directions
-        dot = abs(pulse_m['ux'] * pulse_n['ux'] + 
-                  pulse_m['uy'] * pulse_n['uy'] + 
-                  pulse_m['uz'] * pulse_n['uz'])
-        
-        if same_wire and r < L_m:
-            # Self impedance or adjacent segments on same wire
-            # Use the exact kernel with reduced kernel approximation
-            
-            # Effective distance for self-term (avoid singularity)
-            r_eff = np.sqrt(r**2 + a**2)
-            
-            kL = k * L_m
-            ka = k * a
-            
-            # Self impedance of a segment using EMF method
-            # Ψ(kL, ka) = Cin(kL) + j*Si(kL) - ln(ka)
-            
-            # Approximations for sine and cosine integrals
-            def Ci(x):
-                if x < 0.01:
-                    return -np.log(x) - 0.5772 + x**2/4
-                # Approximation for larger x
-                return -np.log(x) - 0.5772 + x**2/4 - x**4/96
-            
-            def Si(x):
-                if x < 0.1:
-                    return x - x**3/18
-                # Better approximation
-                return x - x**3/18 + x**5/600
-            
-            # Self-impedance formula for thin wire segment
-            # Z_self = (j * eta / (2π)) * [2*Si(kL) - Si(2kL) + 
-            #          cos(kL)*(2*Ci(kL) - Ci(2kL) - Ci(2ka²/L)) +
-            #          sin(kL)*(Si(2kL) - 2*Si(kL))]
-            
-            # Simplified self-impedance for short segments
-            Omega = 2 * np.log(L_m / a)  # Thickness factor
-            
-            # Radiation resistance per unit length
-            R_rad = 20 * (kL)**2  # Approximation for short dipole
-            
-            # Reactance 
-            X = (eta / (2 * np.pi)) * (Omega - 2 + np.log(2))
-            
-            # For segments that are part of a longer wire
-            if kL > 0.1:
-                # More accurate formula for longer segments
-                R_rad = 30 * (kL)**2 * (1 - (kL)**2/12 + (kL)**4/360)
-                X = (eta / np.pi) * (np.log(L_m/a) - 1) * kL
-            
-            Z = R_rad + 1j * X
-            
-            # Add contribution from adjacent segment if close
-            if r > 0.01 * L_m:
-                kr = k * r_eff
-                G_r = np.cos(kr) / r_eff
-                G_i = -np.sin(kr) / r_eff
-                Z += (1j * eta * kL * k * L_n / (4 * np.pi)) * (G_r + 1j * G_i) * dot
-            
-            return Z
-        
-        else:
-            # Mutual impedance between different segments/wires
-            if r < 1e-6:
-                return 0j
-            
-            kr = k * r
-            
-            # Green's function
-            G_real = np.cos(kr) / r
-            G_imag = -np.sin(kr) / r
-            G = (G_real + 1j * G_imag) / (4 * np.pi)
-            
-            # Mutual impedance
-            Z_mutual = 1j * eta * k * L_m * L_n * G * dot
-            
-            return Z_mutual
-    
-    def _build_impedance_matrix(self) -> np.ndarray:
-        """Build the impedance matrix [Z] using MININEC-3 method"""
-        n = self.n_pulses
-        Z = np.zeros((n, n), dtype=complex)
-        
-        for m in range(n):
-            for n_idx in range(n):
-                Z[m, n_idx] = self._impedance_thin_wire(self.pulses[m], self.pulses[n_idx])
-        
+        h = half_length
+        a = max(radius, 1e-6)
+        kh = k * h
+        cos_kh = np.cos(kh)
+        sin_kh = np.sin(kh)
+
+        if abs(sin_kh) < 0.01:
+            h *= 0.995
+            kh = k * h
+            cos_kh = np.cos(kh)
+            sin_kh = np.sin(kh)
+
+        def integrand_re(z):
+            R0 = np.sqrt(a * a + z * z)
+            R1 = np.sqrt(a * a + (z - h) ** 2)
+            R2 = np.sqrt(a * a + (z + h) ** 2)
+            sf = np.sin(k * (h - abs(z)))
+            return sf * (np.cos(k * R1) / R1 + np.cos(k * R2) / R2 - 2 * cos_kh * np.cos(k * R0) / R0)
+
+        def integrand_im(z):
+            R0 = np.sqrt(a * a + z * z)
+            R1 = np.sqrt(a * a + (z - h) ** 2)
+            R2 = np.sqrt(a * a + (z + h) ** 2)
+            sf = np.sin(k * (h - abs(z)))
+            return sf * (-np.sin(k * R1) / R1 - np.sin(k * R2) / R2 + 2 * cos_kh * np.sin(k * R0) / R0)
+
+        I_re, _ = integrate.quad(integrand_re, -h, h, points=[0], limit=200)
+        I_im, _ = integrate.quad(integrand_im, -h, h, points=[0], limit=200)
+
+        factor = Z0_FREE / (4 * np.pi * sin_kh ** 2)
+        Z = factor * (-I_im + 1j * I_re)
         return Z
-    
-    def _apply_loads(self, Z: np.ndarray) -> np.ndarray:
-        """Apply lumped loads to impedance matrix (MMANA-GAL style)"""
+
+    def _emf_mutual_impedance(self, h1, h2, d, offset=0.0):
+        """
+        Mutual impedance between two parallel center-fed dipoles (Induced EMF method).
+        
+        Element 1: half-length h1
+        Element 2: half-length h2
+        d: perpendicular (boom) separation
+        offset: axial offset between centers (0 for standard Yagi)
+        """
+        k = self.k
+        cos_kh1 = np.cos(k * h1)
+        sin_kh1 = np.sin(k * h1)
+        sin_kh2 = np.sin(k * h2)
+
+        if abs(sin_kh1) < 0.01 or abs(sin_kh2) < 0.01:
+            return 0j
+        if d < 1e-6:
+            d = 1e-6
+
+        def integrand_re(z):
+            zo = z + offset
+            R0 = np.sqrt(d * d + zo * zo)
+            R1 = np.sqrt(d * d + (zo - h1) ** 2)
+            R2 = np.sqrt(d * d + (zo + h1) ** 2)
+            sf = np.sin(k * (h2 - abs(z)))
+            return sf * (np.cos(k * R1) / R1 + np.cos(k * R2) / R2 - 2 * cos_kh1 * np.cos(k * R0) / R0)
+
+        def integrand_im(z):
+            zo = z + offset
+            R0 = np.sqrt(d * d + zo * zo)
+            R1 = np.sqrt(d * d + (zo - h1) ** 2)
+            R2 = np.sqrt(d * d + (zo + h1) ** 2)
+            sf = np.sin(k * (h2 - abs(z)))
+            return sf * (-np.sin(k * R1) / R1 - np.sin(k * R2) / R2 + 2 * cos_kh1 * np.sin(k * R0) / R0)
+
+        I_re, _ = integrate.quad(integrand_re, -h2, h2, points=[0], limit=200)
+        I_im, _ = integrate.quad(integrand_im, -h2, h2, points=[0], limit=200)
+
+        factor = Z0_FREE / (4 * np.pi * sin_kh1 * sin_kh2)
+        Z = factor * (-I_im + 1j * I_re)
+        return Z
+
+    def _build_element_impedance_matrix(self):
+        """Build element-level impedance matrix using Induced EMF method"""
+        N = len(self.wires)
+        Z = np.zeros((N, N), dtype=complex)
+
+        for i in range(N):
+            h_i = self._wire_length(self.wires[i]) / 2
+            for j in range(N):
+                h_j = self._wire_length(self.wires[j]) / 2
+                if i == j:
+                    Z[i, j] = self._emf_self_impedance(h_i, self.wires[i].radius)
+                else:
+                    d, offset = self._element_separation(self.wires[i], self.wires[j])
+                    Z[i, j] = self._emf_mutual_impedance(h_i, h_j, d, offset)
+
+        # Apply lumped loads to diagonal
         for load in self.loads:
-            # Find pulse at load position
-            for i, pulse in enumerate(self.pulses):
-                if pulse['wire_id'] == load.wire_id:
-                    # Calculate load impedance
+            for i, wire in enumerate(self.wires):
+                if wire.id == load.wire_id:
                     if load.load_type == "RjX":
-                        Z_load = load.resistance + 1j * load.reactance
+                        Z[i, i] += load.resistance + 1j * load.reactance
                     elif load.load_type == "LC":
-                        # LC parallel circuit
                         omega = self.omega
-                        Z_L = 1j * omega * load.inductance * 1e-6 if load.inductance > 0 else 1e12
-                        Z_C = -1j / (omega * load.capacitance * 1e-12) if load.capacitance > 0 else 1e12
-                        
+                        Z_L = 1j * omega * load.inductance * 1e-6 if load.inductance > 0 else 1e12 + 0j
+                        Z_C = -1j / (omega * load.capacitance * 1e-12) if load.capacitance > 0 else 1e12 + 0j
                         if load.inductance > 0 and load.capacitance > 0:
                             Z_load = (Z_L * Z_C) / (Z_L + Z_C)
                         elif load.inductance > 0:
                             Z_load = Z_L
                         else:
                             Z_load = Z_C
-                        
-                        # Add Q factor loss
                         if load.q_factor > 0:
-                            R_loss = abs(Z_load) / load.q_factor
-                            Z_load += R_loss
-                    else:
-                        Z_load = 0
-                    
-                    # Add load to diagonal
-                    Z[i, i] += Z_load
+                            Z_load += abs(Z_load) / load.q_factor
+                        Z[i, i] += Z_load
                     break
-        
         return Z
-    
-    def _build_excitation_vector(self) -> np.ndarray:
-        """Build excitation voltage vector [V]"""
-        V = np.zeros(self.n_pulses, dtype=complex)
-        
-        for source in self.sources:
-            # Find wire and pulse at source position
+
+    def _distribute_currents_to_segments(self, I_elements):
+        """Distribute element-level currents to segments using sinusoidal current distribution"""
+        I_seg = np.zeros(self.n_pulses, dtype=complex)
+
+        for elem_idx, wire in enumerate(self.wires):
+            I_elem = I_elements[elem_idx]
+            wire_len = self._wire_length(wire)
+            half_len = wire_len / 2
+            kh = self.k * half_len
+            sin_kh = np.sin(kh)
+            if abs(sin_kh) < 1e-10:
+                sin_kh = 1e-10
+
+            cx, cy, cz = self._wire_center(wire)
+            ux, uy, uz = self._wire_direction(wire)
+
             for i, pulse in enumerate(self.pulses):
-                if pulse['wire_id'] == source.wire_id:
-                    # Check if this is the center segment
-                    wire = next((w for w in self.wires if w.id == source.wire_id), None)
-                    if wire:
-                        wire_center_y = (wire.y1 + wire.y2) / 2
-                        # Simple center detection
-                        if abs(pulse['y'] - wire_center_y) < pulse['length'] * 1.5:
-                            V[i] = source.voltage * np.exp(1j * np.radians(source.phase))
-                            break
-        
-        return V
+                if pulse['wire_id'] == wire.id:
+                    px = pulse['x'] - cx
+                    py = pulse['y'] - cy
+                    pz = (pulse['z'] - self.height) - cz
+                    pos_along = px * ux + py * uy + pz * uz
+                    arg = self.k * (half_len - abs(pos_along))
+                    if arg > 0:
+                        I_seg[i] = I_elem * np.sin(arg) / sin_kh
+                    else:
+                        I_seg[i] = 0j
+        return I_seg
     
     def _calculate_far_field(self, currents: np.ndarray, theta_deg: float, phi_deg: float) -> tuple:
         """
