@@ -140,6 +140,7 @@ class GammaMatchRequest(BaseModel):
     impedance_imag: float
     frequency_mhz: float
     element_diameter_m: float
+    element_half_length_m: float
     rod_diameter_m: Optional[float] = None
     z0_target: float = 50.0
 
