@@ -1110,6 +1110,20 @@ async def calculate_antenna(request: CalculationRequest):
     
     return results
 
+@api_router.post("/gamma-match", response_model=GammaMatchResult)
+async def calculate_gamma_match(request: GammaMatchRequest):
+    result = compute_gamma_match(
+        R_a=request.impedance_real,
+        X_a=request.impedance_imag,
+        freq_mhz=request.frequency_mhz,
+        d_elem=request.element_diameter_m,
+        d_rod=request.rod_diameter_m,
+        z0=request.z0_target
+    )
+    if result is None:
+        raise HTTPException(status_code=400, detail="Cannot compute gamma match for given parameters")
+    return result
+
 @api_router.get("/presets/{preset_type}")
 async def get_preset(preset_type: str, frequency: float = 144.0, elements: int = 3):
     # Validate frequency range
