@@ -83,17 +83,36 @@ export default function Dashboard() {
     return parseFloat(value) || 0;
   }, [useInches]);
 
-  // For element dimensions (just inches, not ft-in)
-  const toInches = useCallback((meters) => {
-    return (meters * METER_TO_INCH).toFixed(3);
-  }, []);
+  // For element dimensions - ft-in when in imperial mode
+  const toElementDisplay = useCallback((meters) => {
+    if (useInches) {
+      const totalInches = meters * METER_TO_INCH;
+      const feet = Math.floor(Math.abs(totalInches) / 12);
+      const inches = (Math.abs(totalInches) % 12).toFixed(3);
+      const sign = totalInches < 0 ? '-' : '';
+      return feet > 0 ? `${sign}${feet}' ${inches}"` : `${sign}${inches}"`;
+    }
+    return meters.toFixed(3);
+  }, [useInches]);
 
-  const fromInches = useCallback((value) => {
-    const num = parseFloat(value) || 0;
-    return num * INCH_TO_METER;
-  }, []);
+  const fromElementDisplay = useCallback((value) => {
+    if (useInches) {
+      // Parse ft-in format like "17' 2.5"" or just "206.5"" or "206.5"
+      const ftInMatch = value.match(/(-?\d+)'\s*(\d+\.?\d*)[""]?/);
+      if (ftInMatch) {
+        const feet = parseFloat(ftInMatch[1]) || 0;
+        const inches = parseFloat(ftInMatch[2]) || 0;
+        const sign = feet < 0 ? -1 : 1;
+        return (Math.abs(feet) * 12 + inches) * sign * INCH_TO_METER;
+      }
+      // Try just inches "206.5" or "206.5""
+      const num = parseFloat(value.replace(/["']/g, '')) || 0;
+      return num * INCH_TO_METER;
+    }
+    return parseFloat(value) || 0;
+  }, [useInches]);
 
-  const unitLabel = useInches ? "ft-in" : "m";
+  const elementUnitLabel = useInches ? "ft-in" : "m";
   const radiusUnitLabel = useInches ? "in" : "mm";
 
   // Scale elements to new frequency
@@ -528,19 +547,19 @@ export default function Dashboard() {
                           <div className="space-y-3 mt-3 pt-3 border-t border-border/40" onClick={(e) => e.stopPropagation()}>
                             <div className="grid grid-cols-2 gap-2">
                               <div>
-                                <Label className="text-[10px] uppercase tracking-wider text-muted-foreground">Position X ({useInches ? 'in' : 'm'})</Label>
+                                <Label className="text-[10px] uppercase tracking-wider text-muted-foreground">Position X ({elementUnitLabel})</Label>
                                 <Input
                                   type="text"
                                   inputMode="decimal"
                                   key={`pos-${wire.id}-${useInches}`}
-                                  defaultValue={useInches ? toInches(wire.x1) : wire.x1.toFixed(3)}
+                                  defaultValue={toElementDisplay(wire.x1)}
                                   onBlur={(e) => {
-                                    const x = useInches ? fromInches(e.target.value) : parseFloat(e.target.value) || 0;
+                                    const x = fromElementDisplay(e.target.value);
                                     updateWire(wire.id, { x1: x, x2: x });
                                   }}
                                   onKeyDown={(e) => {
                                     if (e.key === 'Enter') {
-                                      const x = useInches ? fromInches(e.target.value) : parseFloat(e.target.value) || 0;
+                                      const x = fromElementDisplay(e.target.value);
                                       updateWire(wire.id, { x1: x, x2: x });
                                     }
                                   }}
@@ -549,19 +568,19 @@ export default function Dashboard() {
                                 />
                               </div>
                               <div>
-                                <Label className="text-[10px] uppercase tracking-wider text-muted-foreground">Length ({useInches ? 'in' : 'm'})</Label>
+                                <Label className="text-[10px] uppercase tracking-wider text-muted-foreground">Length ({elementUnitLabel})</Label>
                                 <Input
                                   type="text"
                                   inputMode="decimal"
                                   key={`len-${wire.id}-${useInches}`}
-                                  defaultValue={useInches ? toInches(wire.y2 - wire.y1) : (wire.y2 - wire.y1).toFixed(3)}
+                                  defaultValue={toElementDisplay(wire.y2 - wire.y1)}
                                   onBlur={(e) => {
-                                    const len = useInches ? fromInches(e.target.value) : parseFloat(e.target.value) || 0.5;
+                                    const len = fromElementDisplay(e.target.value) || 0.5;
                                     updateWire(wire.id, { y1: -len/2, y2: len/2 });
                                   }}
                                   onKeyDown={(e) => {
                                     if (e.key === 'Enter') {
-                                      const len = useInches ? fromInches(e.target.value) : parseFloat(e.target.value) || 0.5;
+                                      const len = fromElementDisplay(e.target.value) || 0.5;
                                       updateWire(wire.id, { y1: -len/2, y2: len/2 });
                                     }
                                   }}
@@ -572,7 +591,7 @@ export default function Dashboard() {
                             </div>
                             <div>
                               <Label className="text-[10px] uppercase tracking-wider text-muted-foreground">
-                                Radius ({useInches ? 'in' : 'mm'})
+                                Radius ({radiusUnitLabel})
                               </Label>
                               <Input
                                 type="text"
