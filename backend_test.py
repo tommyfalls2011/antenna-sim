@@ -346,7 +346,8 @@ def main():
     if failed_tests:
         print(f"\n❌ Failed Tests ({len(failed_tests)}):")
         for test in failed_tests:
-            print(f"   - {test['name']}: {test.get('error', f'Status {test[\"actual_status\"]}')}") 
+            error_msg = test.get('error', f'Status {test["actual_status"]}')
+            print(f"   - {test['name']}: {error_msg}") 
     
     return 0 if tester.tests_passed == tester.tests_run else 1
 
