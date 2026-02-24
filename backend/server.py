@@ -578,26 +578,29 @@ class MMANACalculator:
         far_field_h = []
         far_field_v = []
         
-        # Calculate reference power for normalization (integrate over hemisphere)
+        # For horizontal antenna over ground, theoretical first lobe angle:
+        # TOA = arcsin(λ / (4 * h)) for perfect ground
+        # This gives us an expected angle to check against
+        theoretical_toa = np.degrees(np.arcsin(min(1, self.wavelength / (4 * self.height)))) if self.height > 0 else 15
+        
+        # Calculate reference power for normalization
         P_total = 0
         for az in range(0, 360, 15):
             for el in range(1, 91, 5):
                 E_t, E_p = self._calculate_far_field(I_vector, el, az)
-                P_total += (np.abs(E_t)**2 + np.abs(E_p)**2) * np.cos(np.radians(el)) * np.sin(np.radians(el))
-        
-        # Normalize to get directivity reference
+                P_total += (np.abs(E_t)**2 + np.abs(E_p)**2) * np.cos(np.radians(el))
         P_ref = P_total / (24 * 18) if P_total > 0 else 1e-30
         
         # Find elevation with maximum gain at azimuth 0 (front)
         max_gain = -999
-        max_elevation = 15
-        elevation_gains = []
+        max_elevation = theoretical_toa  # Start with theoretical estimate
+        elevation_data = []
         
         for el in range(1, 91, 1):
             E_theta, E_phi = self._calculate_far_field(I_vector, el, 0)
             power = np.abs(E_theta)**2 + np.abs(E_phi)**2
             gain_db = 10 * np.log10(max(power / P_ref, 1e-30))
-            elevation_gains.append((el, gain_db))
+            elevation_data.append((el, gain_db, power))
             
             if gain_db > max_gain:
                 max_gain = gain_db
@@ -621,9 +624,9 @@ class MMANACalculator:
             ))
         
         # Vertical/elevation pattern at azimuth 0 (front direction)
-        # This shows the take-off angle pattern with ground reflection lobes
+        # Shows the take-off angle pattern with ground reflection lobes
         for el in range(0, 91, 1):
-            E_theta, E_phi = self._calculate_far_field(I_vector, el, 0)
+            E_theta, E_phi = self._calculate_far_field(I_vector, max(el, 0.1), 0)
             power_v = np.abs(E_theta)**2
             power_h = np.abs(E_phi)**2
             power_total = power_v + power_h
