@@ -271,10 +271,13 @@ export default function Dashboard() {
       
       if (sweep) {
         setSweepResults(response.data);
-        setResults(response.data[Math.floor(response.data.length / 2)]);
+        const midResult = response.data[Math.floor(response.data.length / 2)];
+        setResults(midResult);
+        computeGammaMatch(midResult);
       } else {
         setResults(response.data[0]);
         setSweepResults([]);
+        computeGammaMatch(response.data[0]);
       }
       
       toast.success("Calculation complete");
