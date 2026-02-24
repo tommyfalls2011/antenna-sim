@@ -408,16 +408,28 @@ export default function Dashboard() {
                     <Label className="text-xs uppercase tracking-wider text-muted-foreground">
                       Frequency ({MIN_FREQ}-{MAX_FREQ} MHz)
                     </Label>
-                    <Input
-                      type="text"
-                      inputMode="decimal"
-                      value={freqInput}
-                      onChange={(e) => handleFrequencyChange(e.target.value)}
-                      onBlur={applyFrequency}
-                      onKeyDown={(e) => e.key === 'Enter' && applyFrequency()}
-                      className="mt-1 font-mono"
-                      data-testid="frequency-input"
-                    />
+                    <div className="flex gap-1 mt-1">
+                      <Input
+                        type="text"
+                        inputMode="decimal"
+                        value={freqInput}
+                        onChange={(e) => handleFrequencyChange(e.target.value)}
+                        onBlur={applyFrequency}
+                        onKeyDown={(e) => e.key === 'Enter' && applyFrequency()}
+                        className="font-mono flex-1"
+                        data-testid="frequency-input"
+                      />
+                      <Button 
+                        variant="secondary" 
+                        size="sm"
+                        onClick={scaleElementsToFreq}
+                        title="Scale elements to frequency"
+                        className="px-2"
+                        data-testid="scale-freq-btn"
+                      >
+                        <Ruler className="w-4 h-4" />
+                      </Button>
+                    </div>
                   </div>
                   <div>
                     <Label className="text-xs uppercase tracking-wider text-muted-foreground">
