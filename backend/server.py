@@ -452,76 +452,103 @@ class MMANACalculator:
     
     def _calculate_far_field(self, currents: np.ndarray, theta_deg: float, phi_deg: float) -> tuple:
         """
-        Calculate far field at given angles.
+        Calculate far field at given angles using proper ground reflection.
         theta = elevation from horizon (0° = horizon, 90° = zenith)
-        phi = azimuth (0° = +X direction)
+        phi = azimuth (0° = +X direction, front of antenna)
         
         Returns (E_theta, E_phi) field components
         """
+        # Clamp elevation to valid range
+        theta_deg = max(0, min(90, theta_deg))
+        
         # Convert to standard spherical (theta from Z-axis)
-        theta_std = np.radians(90 - theta_deg)
+        theta_std = np.radians(90 - theta_deg)  # 90° elevation = 0° from zenith
         phi = np.radians(phi_deg)
         
-        # Direction unit vectors
-        r_hat = np.array([
-            np.sin(theta_std) * np.cos(phi),
-            np.sin(theta_std) * np.sin(phi),
-            np.cos(theta_std)
-        ])
+        # Direction unit vectors in spherical coordinates
+        sin_t = np.sin(theta_std)
+        cos_t = np.cos(theta_std)
+        sin_p = np.sin(phi)
+        cos_p = np.cos(phi)
         
-        theta_hat = np.array([
-            np.cos(theta_std) * np.cos(phi),
-            np.cos(theta_std) * np.sin(phi),
-            -np.sin(theta_std)
-        ])
+        # r_hat points from origin to far field point
+        r_hat = np.array([sin_t * cos_p, sin_t * sin_p, cos_t])
         
-        phi_hat = np.array([
-            -np.sin(phi),
-            np.cos(phi),
-            0
-        ])
+        # theta_hat is in the elevation plane
+        theta_hat = np.array([cos_t * cos_p, cos_t * sin_p, -sin_t])
+        
+        # phi_hat is in the azimuth direction (horizontal)
+        phi_hat = np.array([-sin_p, cos_p, 0])
         
         E_theta = 0j
         E_phi = 0j
         
+        # Direct ray contribution
         for i, pulse in enumerate(self.pulses):
-            # Position vector
             r_vec = np.array([pulse['x'], pulse['y'], pulse['z']])
             
-            # Phase from position
+            # Phase delay based on position
             phase = self.k * np.dot(r_vec, r_hat)
             
-            # Current direction (wire direction)
-            I_vec = currents[i] * pulse['length'] * np.array([pulse['ux'], pulse['uy'], pulse['uz']])
+            # Current moment (current * length * direction)
+            I_moment = currents[i] * pulse['length'] * np.array([pulse['ux'], pulse['uy'], pulse['uz']])
             
-            # Far field contribution
             exp_phase = np.exp(1j * phase)
             
-            # E_theta and E_phi components
-            E_theta += np.dot(I_vec, theta_hat) * exp_phase
-            E_phi += np.dot(I_vec, phi_hat) * exp_phase
+            # Project current onto theta and phi directions
+            E_theta += np.dot(I_moment, theta_hat) * exp_phase
+            E_phi += np.dot(I_moment, phi_hat) * exp_phase
         
-        # Scale factor
+        # Ground reflection contribution (image theory)
+        if self.ground_type != "free_space" and theta_deg > 0:
+            # Calculate reflection coefficient based on ground type and angle
+            if self.ground_type == "perfect":
+                # Perfect ground: horizontal polarization reflects with -1
+                rho_h = -1.0
+                rho_v = 1.0  # Vertical reflects with +1 for perfect ground
+            else:
+                # Real ground: Fresnel reflection coefficients
+                sin_psi = np.sin(np.radians(theta_deg))  # sin of grazing angle
+                cos_psi = np.cos(np.radians(theta_deg))
+                
+                # Complex permittivity
+                epsilon_c = self.ground_permittivity - 1j * 60 * self.wavelength * self.ground_conductivity
+                
+                # Horizontal polarization reflection coefficient
+                sqrt_term = np.sqrt(epsilon_c - cos_psi**2)
+                rho_h = (sin_psi - sqrt_term) / (sin_psi + sqrt_term)
+                
+                # Vertical polarization reflection coefficient  
+                rho_v = (epsilon_c * sin_psi - sqrt_term) / (epsilon_c * sin_psi + sqrt_term)
+            
+            # Path length difference for ground reflection
+            # Image source is at -z, so extra path = 2*h*sin(elevation)
+            for i, pulse in enumerate(self.pulses):
+                h = pulse['z']  # Height above ground
+                
+                # Image position
+                r_vec_img = np.array([pulse['x'], pulse['y'], -h])
+                
+                # Phase for reflected ray
+                phase_img = self.k * np.dot(r_vec_img, r_hat)
+                
+                # Image current (horizontal components same, vertical reversed)
+                I_moment = currents[i] * pulse['length'] * np.array([pulse['ux'], pulse['uy'], pulse['uz']])
+                I_moment_img = np.array([I_moment[0], I_moment[1], -I_moment[2]])
+                
+                exp_phase_img = np.exp(1j * phase_img)
+                
+                # Add reflected contribution with appropriate reflection coefficient
+                # Horizontal currents (X, Y) use horizontal reflection
+                E_phi += float(np.real(rho_h)) * np.dot(I_moment_img, phi_hat) * exp_phase_img
+                
+                # Vertical component uses vertical reflection
+                E_theta += float(np.real(rho_h)) * np.dot(I_moment_img, theta_hat) * exp_phase_img
+        
+        # Scale by wave impedance factor
         scale = 1j * self.omega * MU_0 / (4 * np.pi)
         E_theta *= scale
         E_phi *= scale
-        
-        # Ground reflection
-        if self.ground_type != "free_space" and theta_deg > 0:
-            # Image contribution (simplified)
-            for i, pulse in enumerate(self.pulses):
-                r_vec_img = np.array([pulse['x'], pulse['y'], -pulse['z']])
-                phase_img = self.k * np.dot(r_vec_img, r_hat)
-                I_vec = currents[i] * pulse['length'] * np.array([pulse['ux'], pulse['uy'], -pulse['uz']])
-                exp_phase_img = np.exp(1j * phase_img)
-                
-                if self.ground_type == "perfect":
-                    refl = -1.0
-                else:
-                    refl = -0.6  # Approximate real ground reflection
-                
-                E_theta += refl * np.dot(I_vec, theta_hat) * exp_phase_img * scale
-                E_phi += refl * np.dot(I_vec, phi_hat) * exp_phase_img * scale
         
         return E_theta, E_phi
     
