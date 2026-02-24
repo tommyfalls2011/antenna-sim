@@ -1,57 +1,32 @@
 # Antenna Design Pro - Product Requirements Document
 
 ## Project Overview
-Full-stack antenna design application with MMANA-GAL style calculations using the Induced EMF method for impedance computation.
+Full-stack antenna design application with MMANA-GAL style calculations using the Induced EMF method.
 
 **Stack:** FastAPI + MongoDB backend, React + D3 + Recharts frontend
 
 ## Current State (Feb 2026)
 
 ### Working Features
-1. **Core Calculation Engine (FIXED)**
-   - Induced EMF method for self-impedance and mutual impedance
-   - Half-wave dipole: R=72.88, X=41.28 (textbook: 73.13 + j42.5)
-   - 3-element Yagi: R=42.4, X=-26.8, SWR=1.82, Gain=8.8dBi, F/B=14.5dB
-   - Frequency sweep with smooth SWR curves
-   - Multi-lobe ground reflection patterns (perfect/real ground)
+1. **Core Calculation Engine** — Induced EMF method, verified against textbook values
+2. **Gamma Match** — Real impedance matching math (two-wire line model with partial fold). Computes rod length, spacing, capacitor for SWR 1.00:1
+3. **Visualizations** — Layout, Smith Chart, SWR Chart, Beam Pattern (FRONT at top), Take-off Angle (real FWD/BACK lobes with ground reflection)
+4. **Unit System** — Three modes: meters (m), feet-inches (ft-in), inches-only (in). Sub-toggle appears when imperial is active
+5. **Presets** — Yagi, Dipole, Quad, Log-Periodic with frequency scaling
+6. **Default ground type**: Perfect Ground for realistic patterns
 
-2. **Visualizations (ALL WORKING)**
-   - Antenna Top View layout (D3) with current distribution
-   - Smith Chart (D3) - correct impedance data
-   - SWR Chart (Recharts) - correct sweep data
-   - Beam Pattern (D3) - correct direction (FRONT at top)
-   - Take-off Angle (D3) - real computed FWD/BACK lobes with ground reflection
+### Key API Endpoints
+- `POST /api/calculate` — antenna analysis (single freq or sweep)
+- `POST /api/gamma-match` — compute gamma match parameters for impedance matching
+- `GET /api/presets/{type}` — load preset antenna design
+- `GET/POST/PUT/DELETE /api/designs` — CRUD for saved designs
 
-3. **UI/UX**
-   - Dashboard with configuration panel
-   - Element editor (add/remove/edit reflector, driven, director)
-   - Unit toggle (m / ft-in), frequency scaling
-   - Default ground type: "Perfect Ground" for realistic patterns
-   - Antenna type presets (Yagi, Dipole, Quad, Log-Periodic)
-
-4. **Backend**
-   - All API endpoints working
-   - Both FWD (azimuth=0) and BACK (azimuth=180) elevation data computed
-   - MongoDB CRUD for saved designs
-
-## Architecture
+### Architecture
 ```
-/app/
-├── backend/
-│   ├── server.py         # FastAPI + Induced EMF calculation engine
-│   └── .env
-├── frontend/
-│   ├── src/
-│   │   ├── pages/Dashboard.jsx, SavedDesigns.jsx
-│   │   └── components/AntennaTopView, SmithChart, SWRChart, BeamPattern, TakeoffAngle
-│   └── .env
-└── memory/PRD.md
+/app/backend/server.py       # FastAPI + Induced EMF engine + Gamma match
+/app/frontend/src/pages/Dashboard.jsx   # Main UI
+/app/frontend/src/components/           # SmithChart, SWRChart, BeamPattern, TakeoffAngle, AntennaTopView
 ```
-
-## Key API Endpoints
-- `POST /api/calculate` - antenna analysis (single freq or sweep)
-- `GET /api/presets/{type}` - load preset antenna design
-- `GET/POST/PUT/DELETE /api/designs` - CRUD for saved designs
 
 ## Upcoming Tasks (P1)
 - Save/Load designs to database (frontend integration)
@@ -60,5 +35,5 @@ Full-stack antenna design application with MMANA-GAL style calculations using th
 
 ## Future Tasks (P2)
 - Height-optimized builds
-- Proper quad loop and non-parallel element analysis
+- Proper quad loop / non-parallel element analysis
 - Additional antenna types
