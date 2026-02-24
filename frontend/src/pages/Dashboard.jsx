@@ -515,19 +515,27 @@ export default function Dashboard() {
               
               <div className="grid grid-cols-3 gap-2">
                 <Input
-                  type="number"
+                  type="text"
+                  inputMode="decimal"
                   value={sweepStart}
-                  onChange={(e) => setSweepStart(parseFloat(e.target.value) || 140)}
+                  onChange={(e) => {
+                    const val = parseFloat(e.target.value);
+                    if (!isNaN(val)) setSweepStart(Math.max(MIN_FREQ, Math.min(val, MAX_FREQ)));
+                  }}
                   className="font-mono text-xs"
-                  placeholder="Start"
+                  placeholder="Start MHz"
                   data-testid="sweep-start-input"
                 />
                 <Input
-                  type="number"
+                  type="text"
+                  inputMode="decimal"
                   value={sweepEnd}
-                  onChange={(e) => setSweepEnd(parseFloat(e.target.value) || 148)}
+                  onChange={(e) => {
+                    const val = parseFloat(e.target.value);
+                    if (!isNaN(val)) setSweepEnd(Math.max(MIN_FREQ, Math.min(val, MAX_FREQ)));
+                  }}
                   className="font-mono text-xs"
-                  placeholder="End"
+                  placeholder="End MHz"
                   data-testid="sweep-end-input"
                 />
                 <Button 
@@ -540,6 +548,9 @@ export default function Dashboard() {
                   Sweep
                 </Button>
               </div>
+              <p className="text-[10px] text-muted-foreground text-center">
+                Freq range: {MIN_FREQ}-{MAX_FREQ} MHz
+              </p>
             </div>
           </aside>
 
