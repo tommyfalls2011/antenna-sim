@@ -255,12 +255,13 @@ export default function Dashboard() {
     }
   }, [gammaEnabled]);
 
-  // Clear stale results when design changes so user knows to recalculate
-  useEffect(() => {
-    setResults(null);
-    setSweepResults([]);
-    setGammaResult(null);
-  }, [design.wires]);
+  // Track design changes to mark results as stale
+  const wireFingerprint = useMemo(() => 
+    design.wires.map(w => `${w.id}:${w.x1}:${w.y1}:${w.y2}`).join('|'),
+    [design.wires]
+  );
+  const [lastCalcFingerprint, setLastCalcFingerprint] = useState('');
+  const resultsStale = results && wireFingerprint !== lastCalcFingerprint;
 
   // Calculate antenna
   const calculate = useCallback(async (sweep = false) => {
