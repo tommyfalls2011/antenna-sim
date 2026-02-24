@@ -595,59 +595,65 @@ class MMANACalculator:
         far_field_h = []
         far_field_v = []
         
-        # Find elevation with maximum gain
+        # Calculate reference power for normalization (integrate over hemisphere)
+        P_total = 0
+        for az in range(0, 360, 15):
+            for el in range(1, 91, 5):
+                E_t, E_p = self._calculate_far_field(I_vector, el, az)
+                P_total += (np.abs(E_t)**2 + np.abs(E_p)**2) * np.cos(np.radians(el)) * np.sin(np.radians(el))
+        
+        # Normalize to get directivity reference
+        P_ref = P_total / (24 * 18) if P_total > 0 else 1e-30
+        
+        # Find elevation with maximum gain at azimuth 0 (front)
         max_gain = -999
         max_elevation = 15
+        elevation_gains = []
         
-        for el in range(0, 91, 5):
+        for el in range(1, 91, 1):
             E_theta, E_phi = self._calculate_far_field(I_vector, el, 0)
             power = np.abs(E_theta)**2 + np.abs(E_phi)**2
-            gain_lin = power * 4 * np.pi  # Normalized
-            gain_db = 10 * np.log10(max(gain_lin, 1e-30))
+            gain_db = 10 * np.log10(max(power / P_ref, 1e-30))
+            elevation_gains.append((el, gain_db))
             
             if gain_db > max_gain:
                 max_gain = gain_db
                 max_elevation = el
         
-        # Reference power for gain normalization
-        P_ref = 0
-        for i in range(0, 360, 10):
-            for j in range(0, 91, 10):
-                E_t, E_p = self._calculate_far_field(I_vector, j, i)
-                P_ref += (np.abs(E_t)**2 + np.abs(E_p)**2) * np.cos(np.radians(j))
-        P_ref = P_ref / (36 * 10) if P_ref > 0 else 1
-        
         # Horizontal pattern at peak elevation
-        gains_h = []
         for az in range(0, 360, 2):
             E_theta, E_phi = self._calculate_far_field(I_vector, max_elevation, az)
             power_v = np.abs(E_theta)**2
             power_h = np.abs(E_phi)**2
             power_total = power_v + power_h
             
-            gain_total = 10 * np.log10(max(power_total / P_ref * 4 * np.pi, 1e-30))
-            gains_h.append(gain_total)
+            gain_total = 10 * np.log10(max(power_total / P_ref, 1e-30))
             
             far_field_h.append(FarFieldPoint(
                 azimuth=az,
                 elevation=max_elevation,
-                gain_v=10 * np.log10(max(power_v / P_ref * 4 * np.pi, 1e-30)),
-                gain_h=10 * np.log10(max(power_h / P_ref * 4 * np.pi, 1e-30)),
+                gain_v=10 * np.log10(max(power_v / P_ref, 1e-30)),
+                gain_h=10 * np.log10(max(power_h / P_ref, 1e-30)),
                 gain_total=gain_total
             ))
         
-        # Vertical pattern at azimuth 0
-        for el in range(-5, 91, 2):
-            E_theta, E_phi = self._calculate_far_field(I_vector, max(el, 0), 0)
+        # Vertical/elevation pattern at azimuth 0 (front direction)
+        # This shows the take-off angle pattern with ground reflection lobes
+        for el in range(0, 91, 1):
+            E_theta, E_phi = self._calculate_far_field(I_vector, el, 0)
             power_v = np.abs(E_theta)**2
             power_h = np.abs(E_phi)**2
             power_total = power_v + power_h
             
+            gain_total = 10 * np.log10(max(power_total / P_ref, 1e-30))
+            
             far_field_v.append(FarFieldPoint(
                 azimuth=0,
                 elevation=el,
-                gain_v=10 * np.log10(max(power_v / P_ref * 4 * np.pi, 1e-30)),
-                gain_h=10 * np.log10(max(power_h / P_ref * 4 * np.pi, 1e-30)),
+                gain_v=10 * np.log10(max(power_v / P_ref, 1e-30)),
+                gain_h=10 * np.log10(max(power_h / P_ref, 1e-30)),
+                gain_total=gain_total
+            ))
                 gain_total=10 * np.log10(max(power_total / P_ref * 4 * np.pi, 1e-30))
             ))
         
