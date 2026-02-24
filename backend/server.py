@@ -534,20 +534,6 @@ class MMANACalculator:
         E_phi *= scale
         
         return E_theta, E_phi
-                
-                # Add reflected contribution with appropriate reflection coefficient
-                # Horizontal currents (X, Y) use horizontal reflection
-                E_phi += float(np.real(rho_h)) * np.dot(I_moment_img, phi_hat) * exp_phase_img
-                
-                # Vertical component uses vertical reflection
-                E_theta += float(np.real(rho_h)) * np.dot(I_moment_img, theta_hat) * exp_phase_img
-        
-        # Scale by wave impedance factor
-        scale = 1j * self.omega * MU_0 / (4 * np.pi)
-        E_theta *= scale
-        E_phi *= scale
-        
-        return E_theta, E_phi
     
     def calculate(self) -> CalculationResult:
         """Main MMANA-GAL style calculation routine"""
