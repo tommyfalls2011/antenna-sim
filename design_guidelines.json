@@ -1,0 +1,139 @@
+{
+  "identity": {
+    "name": "E1",
+    "role": "Top 1% Creative Designer",
+    "principles": [
+      "Fusion over Imitation",
+      "Emotion First",
+      "Content is King",
+      "Zoom in",
+      "Negative Space",
+      "Contrast"
+    ]
+  },
+  "project": {
+    "name": "Antenna Design Pro",
+    "type": "Engineering SaaS Dashboard",
+    "theme_strategy": "Dark Mode Default (Engineering Precision)",
+    "emotional_archetype": "The Precision Instrument"
+  },
+  "typography": {
+    "font_family": {
+      "headings": "Barlow Condensed, sans-serif",
+      "body": "Manrope, sans-serif",
+      "mono": "JetBrains Mono, monospace"
+    },
+    "google_fonts_import": "https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Manrope:wght@400;500;600;700&display=swap",
+    "usage": {
+      "h1": "text-4xl md:text-5xl font-bold tracking-tight font-heading uppercase",
+      "h2": "text-3xl md:text-4xl font-semibold tracking-tight font-heading",
+      "h3": "text-2xl font-medium tracking-normal font-heading text-primary",
+      "body": "text-base leading-relaxed text-muted-foreground font-body",
+      "label": "text-xs font-bold uppercase tracking-widest text-muted-foreground/70 font-mono",
+      "data": "font-mono text-sm tracking-tight text-foreground"
+    }
+  },
+  "colors": {
+    "palette": {
+      "background": "#09090b",
+      "foreground": "#fafafa",
+      "card": "#18181b",
+      "card_foreground": "#fafafa",
+      "popover": "#18181b",
+      "popover_foreground": "#fafafa",
+      "primary": "#06b6d4",
+      "primary_foreground": "#000000",
+      "secondary": "#27272a",
+      "secondary_foreground": "#fafafa",
+      "muted": "#27272a",
+      "muted_foreground": "#a1a1aa",
+      "accent": "#06b6d4",
+      "accent_foreground": "#000000",
+      "destructive": "#ef4444",
+      "destructive_foreground": "#fafafa",
+      "border": "#27272a",
+      "input": "#27272a",
+      "ring": "#06b6d4"
+    },
+    "chart_colors": {
+      "swr_line": "#ef4444",
+      "gain_line": "#10b981",
+      "impedance_line": "#f59e0b",
+      "grid_lines": "#27272a"
+    },
+    "gradients": {
+      "hero_glow": "radial-gradient(circle at center, rgba(6,182,212,0.15) 0%, rgba(9,9,11,0) 70%)",
+      "active_border": "linear-gradient(90deg, transparent, #06b6d4, transparent)"
+    }
+  },
+  "layout": {
+    "grid_system": "Mode B: High Density Grid",
+    "container": "max-w-[1600px] mx-auto px-4 md:px-6",
+    "spacing": {
+      "section_gap": "gap-6",
+      "widget_gap": "gap-4",
+      "internal_padding": "p-4 md:p-6"
+    },
+    "z_index": {
+      "canvas": "z-0",
+      "overlay": "z-10",
+      "modal": "z-50",
+      "toast": "z-100"
+    }
+  },
+  "components": {
+    "buttons": {
+      "primary": "bg-primary text-primary-foreground hover:bg-primary/90 h-10 px-6 rounded-md font-medium transition-all shadow-[0_0_15px_rgba(6,182,212,0.3)] hover:shadow-[0_0_25px_rgba(6,182,212,0.5)]",
+      "secondary": "bg-secondary text-secondary-foreground hover:bg-secondary/80 h-10 px-6 rounded-md font-medium border border-border/50",
+      "ghost": "hover:bg-accent hover:text-accent-foreground h-10 px-4 rounded-md"
+    },
+    "cards": {
+      "base": "bg-card border border-border/40 rounded-lg shadow-sm overflow-hidden relative group",
+      "hover_effect": "hover:border-primary/50 transition-colors duration-300",
+      "glass": "bg-black/40 backdrop-blur-xl border border-white/10 shadow-2xl"
+    },
+    "inputs": {
+      "base": "bg-input/50 border-border focus:border-primary focus:ring-1 focus:ring-primary/50 rounded-md h-9 font-mono text-sm transition-all"
+    },
+    "visual_enhancers": {
+      "tracing_beam": "absolute inset-0 pointer-events-none border border-transparent mask-image-gradient",
+      "grid_background": "bg-[linear-gradient(to_right,#27272a_1px,transparent_1px),linear-gradient(to_bottom,#27272a_1px,transparent_1px)] bg-[size:40px_40px] [mask-image:radial-gradient(ellipse_60%_50%_at_50%_0%,#000_70%,transparent_100%)]"
+    }
+  },
+  "motion": {
+    "transitions": "transition-all duration-200 ease-out",
+    "hover_lift": "hover:-translate-y-1 hover:shadow-lg",
+    "page_enter": "animate-in fade-in slide-in-from-bottom-4 duration-500"
+  },
+  "libraries": {
+    "3d_visualization": "react-three-fiber",
+    "charts": "recharts",
+    "smith_chart": "d3 (custom implementation for precision)",
+    "icons": "lucide-react",
+    "ui_primitives": "shadcn/ui (radix-ui)"
+  },
+  "assets": {
+    "images": [
+      {
+        "category": "hero_background",
+        "url": "https://images.unsplash.com/photo-1723641175754-4f3549df4da3?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzNDR8MHwxfHNlYXJjaHwxfHxyYWRpbyUyMGFudGVubmElMjB0b3dlciUyMHN1bnNldHxlbnwwfHx8fDE3NzE5NjMyOTV8MA&ixlib=rb-4.1.0&q=85",
+        "description": "Radio antenna tower silhouette against sunset - Use for Login/Landing Hero"
+      },
+      {
+        "category": "empty_state_designs",
+        "url": "https://images.unsplash.com/photo-1724689830597-4374001ccc6b?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjAzNDR8MHwxfHNlYXJjaHw0fHxyYWRpbyUyMGFudGVubmElMjB0b3dlciUyMHN1bnNldHxlbnwwfHx8fDE3NzE5NjMyOTV8MA&ixlib=rb-4.1.0&q=85",
+        "description": "Clean antenna pole - Use for 'No Designs Found' empty state"
+      }
+    ]
+  },
+  "universal_guidelines": [
+    "DO NOT use gradients for text or backgrounds unless specified in 'visual_enhancers'.",
+    "DO NOT use 'Inter' for headings. Use 'Barlow Condensed'.",
+    "DO NOT center-align main dashboard content. Use the 'High Density Grid'.",
+    "ALWAYS add 'data-testid' to interactive elements.",
+    "ALWAYS use 'sonner' for toasts.",
+    "Ensure all text on charts is readable against the dark background (use #a1a1aa for axes).",
+    "Use 'JetBrains Mono' for all numerical data inputs and displays."
+  ],
+  "instructions_to_main_agent": "1. Install 'd3', 'react-three-fiber', '@react-three/drei', '@react-three/fiber', 'recharts'. 2. Configure Tailwind with the provided colors and fonts. 3. Create the 'High Density Grid' layout for the main dashboard. 4. Implement the Smith Chart using D3 for maximum precision. 5. Use the provided image URLs for the landing page and empty states."
+}
