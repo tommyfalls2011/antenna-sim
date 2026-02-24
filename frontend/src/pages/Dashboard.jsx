@@ -101,13 +101,14 @@ export default function Dashboard() {
     let freq = parseFloat(freqInput);
     if (isNaN(freq)) freq = 144;
     freq = Math.min(Math.max(freq, MIN_FREQ), MAX_FREQ);
-    setFreqInput(freq.toFixed(1));
+    // Keep 3 decimal places (xx.xxx format)
+    setFreqInput(freq.toFixed(3));
     setDesign(prev => ({ ...prev, frequency: freq }));
     
     // Update sweep range based on frequency
     const bw = freq * 0.03; // 3% bandwidth
-    setSweepStart(Math.max(MIN_FREQ, freq - bw));
-    setSweepEnd(Math.min(MAX_FREQ, freq + bw));
+    setSweepStart(Math.max(MIN_FREQ, parseFloat((freq - bw).toFixed(3))));
+    setSweepEnd(Math.min(MAX_FREQ, parseFloat((freq + bw).toFixed(3))));
   }, [freqInput]);
 
   // Handle height change
