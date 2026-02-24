@@ -608,7 +608,13 @@ export default function Dashboard() {
                     {design.wires.map((wire, idx) => (
                       <div 
                         key={wire.id}
+                        draggable
+                        onDragStart={() => setDragIdx(idx)}
+                        onDragOver={(e) => { e.preventDefault(); }}
+                        onDrop={() => { if (dragIdx !== null && dragIdx !== idx) moveWire(dragIdx, idx); setDragIdx(null); }}
+                        onDragEnd={() => setDragIdx(null)}
                         className={`p-3 rounded-md border transition-colors cursor-pointer ${
+                          dragIdx === idx ? 'opacity-50 border-primary' :
                           selectedWire === wire.id 
                             ? 'border-primary bg-primary/10' 
                             : 'border-border/40 hover:border-border'
@@ -618,23 +624,44 @@ export default function Dashboard() {
                       >
                         <div className="flex items-center justify-between mb-2">
                           <div className="flex items-center gap-2">
-                            <GripVertical className="w-4 h-4 text-muted-foreground" />
+                            <GripVertical className="w-4 h-4 text-muted-foreground cursor-grab" />
                             <span className={`text-xs font-bold uppercase tracking-wider ${
                               wire.element_type === 'reflector' ? 'text-amber-500' :
                               wire.element_type === 'driven' ? 'text-cyan-500' : 'text-emerald-500'
                             }`}>
+                              {getElementLabel(wire)}
+                            </span>
+                            <span className="text-[10px] text-muted-foreground font-mono">
                               {wire.element_type}
                             </span>
                           </div>
-                          <Button 
-                            size="icon" 
-                            variant="ghost" 
-                            className="h-6 w-6"
-                            onClick={(e) => { e.stopPropagation(); removeWire(wire.id); }}
-                            data-testid={`remove-wire-${idx}-btn`}
-                          >
-                            <Trash2 className="w-3 h-3 text-destructive" />
-                          </Button>
+                          <div className="flex items-center gap-0.5">
+                            <Button 
+                              size="icon" variant="ghost" className="h-5 w-5"
+                              onClick={(e) => { e.stopPropagation(); moveWire(idx, idx - 1); }}
+                              disabled={idx === 0}
+                              data-testid={`move-up-${idx}`}
+                            >
+                              <ChevronUp className="w-3 h-3" />
+                            </Button>
+                            <Button 
+                              size="icon" variant="ghost" className="h-5 w-5"
+                              onClick={(e) => { e.stopPropagation(); moveWire(idx, idx + 1); }}
+                              disabled={idx === design.wires.length - 1}
+                              data-testid={`move-down-${idx}`}
+                            >
+                              <ChevronDown className="w-3 h-3" />
+                            </Button>
+                            <Button 
+                              size="icon" 
+                              variant="ghost" 
+                              className="h-5 w-5"
+                              onClick={(e) => { e.stopPropagation(); removeWire(wire.id); }}
+                              data-testid={`remove-wire-${idx}-btn`}
+                            >
+                              <Trash2 className="w-3 h-3 text-destructive" />
+                            </Button>
+                          </div>
                         </div>
                         
                         {selectedWire === wire.id && (
