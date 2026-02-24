@@ -571,21 +571,43 @@ class MMANACalculator:
         if self.n_pulses == 0:
             return self._empty_result()
         
-        # Build and solve [Z][I] = [V]
-        Z_matrix = self._build_impedance_matrix()
-        Z_matrix = self._apply_loads(Z_matrix)
-        V_vector = self._build_excitation_vector()
-        
+        # Build element-level impedance matrix using Induced EMF method
+        N_elem = len(self.wires)
+        Z_elem = self._build_element_impedance_matrix()
+
+        # Build element excitation vector
+        V_elem = np.zeros(N_elem, dtype=complex)
+        driven_idx = None
+        for source in self.sources:
+            for i, wire in enumerate(self.wires):
+                if wire.id == source.wire_id:
+                    V_elem[i] = source.voltage * np.exp(1j * np.radians(source.phase))
+                    if driven_idx is None:
+                        driven_idx = i
+                    break
+
+        if driven_idx is None:
+            for i, wire in enumerate(self.wires):
+                if wire.element_type == "driven":
+                    V_elem[i] = 1.0
+                    driven_idx = i
+                    break
+            if driven_idx is None:
+                driven_idx = 0
+                V_elem[0] = 1.0
+
         try:
-            I_vector = linalg.solve(Z_matrix, V_vector)
+            I_elements = linalg.solve(Z_elem, V_elem)
         except Exception as e:
             logger.error(f"Matrix solve failed: {e}")
             return self._empty_result()
-        
-        # Find feed point and calculate input impedance
-        feed_idx = np.argmax(np.abs(V_vector))
-        if np.abs(I_vector[feed_idx]) > 1e-15:
-            Z_in = V_vector[feed_idx] / I_vector[feed_idx]
+
+        # Distribute element currents to segments for far-field calculation
+        I_vector = self._distribute_currents_to_segments(I_elements)
+
+        # Input impedance at driven element
+        if abs(I_elements[driven_idx]) > 1e-15:
+            Z_in = V_elem[driven_idx] / I_elements[driven_idx]
         else:
             Z_in = 50 + 0j
         
