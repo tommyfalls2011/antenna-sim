@@ -10,7 +10,7 @@ from typing import List, Optional, Dict, Any
 import uuid
 from datetime import datetime, timezone
 import numpy as np
-from scipy import linalg
+from scipy import linalg, integrate
 import math
 
 ROOT_DIR = Path(__file__).parent
