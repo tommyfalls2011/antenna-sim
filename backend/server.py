@@ -654,8 +654,6 @@ class MMANACalculator:
                 gain_h=10 * np.log10(max(power_h / P_ref, 1e-30)),
                 gain_total=gain_total
             ))
-                gain_total=10 * np.log10(max(power_total / P_ref * 4 * np.pi, 1e-30))
-            ))
         
         # Calculate actual gain at peak direction (dBi)
         E_front_t, E_front_p = self._calculate_far_field(I_vector, max_elevation, 0)
