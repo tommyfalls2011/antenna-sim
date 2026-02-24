@@ -479,17 +479,24 @@ export default function Dashboard() {
                         </div>
                         
                         {selectedWire === wire.id && (
-                          <div className="space-y-3 mt-3 pt-3 border-t border-border/40">
+                          <div className="space-y-3 mt-3 pt-3 border-t border-border/40" onClick={(e) => e.stopPropagation()}>
                             <div className="grid grid-cols-2 gap-2">
                               <div>
                                 <Label className="text-[10px] uppercase tracking-wider text-muted-foreground">Position X ({useInches ? 'in' : 'm'})</Label>
                                 <Input
                                   type="text"
                                   inputMode="decimal"
+                                  key={`pos-${wire.id}-${useInches}`}
                                   defaultValue={useInches ? toInches(wire.x1) : wire.x1.toFixed(3)}
                                   onBlur={(e) => {
                                     const x = useInches ? fromInches(e.target.value) : parseFloat(e.target.value) || 0;
                                     updateWire(wire.id, { x1: x, x2: x });
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      const x = useInches ? fromInches(e.target.value) : parseFloat(e.target.value) || 0;
+                                      updateWire(wire.id, { x1: x, x2: x });
+                                    }
                                   }}
                                   className="h-8 font-mono text-xs"
                                   data-testid={`wire-${idx}-x-input`}
@@ -500,10 +507,17 @@ export default function Dashboard() {
                                 <Input
                                   type="text"
                                   inputMode="decimal"
+                                  key={`len-${wire.id}-${useInches}`}
                                   defaultValue={useInches ? toInches(wire.y2 - wire.y1) : (wire.y2 - wire.y1).toFixed(3)}
                                   onBlur={(e) => {
                                     const len = useInches ? fromInches(e.target.value) : parseFloat(e.target.value) || 0.5;
                                     updateWire(wire.id, { y1: -len/2, y2: len/2 });
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      const len = useInches ? fromInches(e.target.value) : parseFloat(e.target.value) || 0.5;
+                                      updateWire(wire.id, { y1: -len/2, y2: len/2 });
+                                    }
                                   }}
                                   className="h-8 font-mono text-xs"
                                   data-testid={`wire-${idx}-length-input`}
@@ -517,11 +531,19 @@ export default function Dashboard() {
                               <Input
                                 type="text"
                                 inputMode="decimal"
+                                key={`rad-${wire.id}-${useInches}`}
                                 defaultValue={useInches ? (wire.radius * METER_TO_INCH).toFixed(4) : (wire.radius * 1000).toFixed(1)}
                                 onBlur={(e) => {
                                   const val = parseFloat(e.target.value) || 1;
                                   const radiusM = useInches ? val * INCH_TO_METER : val / 1000;
                                   updateWire(wire.id, { radius: radiusM });
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    const val = parseFloat(e.target.value) || 1;
+                                    const radiusM = useInches ? val * INCH_TO_METER : val / 1000;
+                                    updateWire(wire.id, { radius: radiusM });
+                                  }
                                 }}
                                 className="h-8 font-mono text-xs"
                                 data-testid={`wire-${idx}-radius-input`}
