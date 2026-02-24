@@ -33,7 +33,7 @@ const DEFAULT_DESIGN = {
   sources: [],
   loads: [],
   height: 10.0,
-  ground_type: "free_space",
+  ground_type: "perfect",
   ground_conductivity: 5.0,
   ground_permittivity: 13.0,
 };
