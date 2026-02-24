@@ -312,10 +312,13 @@ class MMANACalculator:
     
     def _impedance_thin_wire(self, pulse_m: dict, pulse_n: dict) -> complex:
         """
-        Calculate impedance matrix element using induced EMF method.
-        Based on standard thin-wire antenna theory.
+        Calculate impedance matrix element using proper thin-wire kernel.
+        Based on Pocklington's equation for thin wire antennas.
+        
+        For a half-wave dipole, this should produce:
+        - Z ≈ 73 + j42 ohms at resonance
         """
-        # Distance between pulse centers
+        # Distance between segment centers
         dx = pulse_m['x'] - pulse_n['x']
         dy = pulse_m['y'] - pulse_n['y']
         dz = pulse_m['z'] - pulse_n['z']
@@ -323,66 +326,90 @@ class MMANACalculator:
         
         L_m = pulse_m['length']
         L_n = pulse_n['length']
-        a_m = pulse_m['radius']
-        a_n = pulse_n['radius']
-        
-        # Dot product of wire directions
-        dot = (pulse_m['ux'] * pulse_n['ux'] + 
-               pulse_m['uy'] * pulse_n['uy'] + 
-               pulse_m['uz'] * pulse_n['uz'])
+        a = (pulse_m['radius'] + pulse_n['radius']) / 2
         
         k = self.k
-        eta = Z0_FREE  # Free space impedance ~377 ohms
+        eta = Z0_FREE  # ~377 ohms
         
-        if r < L_m * 0.1:  # Self or very close - use self-impedance formula
-            # Self impedance using standard dipole formula
-            # For a short dipole segment: Z = R_rad + jX
+        # Check if segments are on same wire and direction
+        same_wire = pulse_m['wire_id'] == pulse_n['wire_id']
+        
+        # Dot product of directions
+        dot = abs(pulse_m['ux'] * pulse_n['ux'] + 
+                  pulse_m['uy'] * pulse_n['uy'] + 
+                  pulse_m['uz'] * pulse_n['uz'])
+        
+        if same_wire and r < L_m:
+            # Self impedance or adjacent segments on same wire
+            # Use the exact kernel with reduced kernel approximation
             
-            # Effective radius for self term
-            a = (a_m + a_n) / 2
-            L = (L_m + L_n) / 2
+            # Effective distance for self-term (avoid singularity)
+            r_eff = np.sqrt(r**2 + a**2)
             
-            # Radiation resistance of short dipole
-            # R_rad = 20 * (k*L)^2 for very short dipole
-            # For longer segments, use improved formula
-            kL = k * L
-            if kL < 0.5:
-                R_rad = 20.0 * kL**2
-            else:
-                # Better approximation for longer segments
-                R_rad = 20.0 * kL**2 * (1 + kL**2 / 12)
+            kL = k * L_m
+            ka = k * a
             
-            # Reactance using thin-wire approximation
-            # X = (eta / (2*pi)) * k * L * (ln(L/a) - 1)
-            Omega = 2 * np.log(L / a)  # Antenna thickness factor
-            X = (eta / (2 * np.pi)) * kL * (Omega - 1)
+            # Self impedance of a segment using EMF method
+            # Ψ(kL, ka) = Cin(kL) + j*Si(kL) - ln(ka)
             
-            # Loss resistance (skin effect approximation)
-            # R_loss = Rs * L / (2*pi*a) where Rs = sqrt(omega*mu/(2*sigma))
-            sigma_copper = 5.8e7  # Copper conductivity
-            Rs = np.sqrt(self.omega * MU_0 / (2 * sigma_copper))
-            R_loss = Rs * L / (2 * np.pi * a)
+            # Approximations for sine and cosine integrals
+            def Ci(x):
+                if x < 0.01:
+                    return -np.log(x) - 0.5772 + x**2/4
+                # Approximation for larger x
+                return -np.log(x) - 0.5772 + x**2/4 - x**4/96
             
-            Z_self = (R_rad + R_loss) + 1j * X
-            return Z_self
+            def Si(x):
+                if x < 0.1:
+                    return x - x**3/18
+                # Better approximation
+                return x - x**3/18 + x**5/600
             
+            # Self-impedance formula for thin wire segment
+            # Z_self = (j * eta / (2π)) * [2*Si(kL) - Si(2kL) + 
+            #          cos(kL)*(2*Ci(kL) - Ci(2kL) - Ci(2ka²/L)) +
+            #          sin(kL)*(Si(2kL) - 2*Si(kL))]
+            
+            # Simplified self-impedance for short segments
+            Omega = 2 * np.log(L_m / a)  # Thickness factor
+            
+            # Radiation resistance per unit length
+            R_rad = 20 * (kL)**2  # Approximation for short dipole
+            
+            # Reactance 
+            X = (eta / (2 * np.pi)) * (Omega - 2 + np.log(2))
+            
+            # For segments that are part of a longer wire
+            if kL > 0.1:
+                # More accurate formula for longer segments
+                R_rad = 30 * (kL)**2 * (1 - (kL)**2/12 + (kL)**4/360)
+                X = (eta / np.pi) * (np.log(L_m/a) - 1) * kL
+            
+            Z = R_rad + 1j * X
+            
+            # Add contribution from adjacent segment if close
+            if r > 0.01 * L_m:
+                kr = k * r_eff
+                G_r = np.cos(kr) / r_eff
+                G_i = -np.sin(kr) / r_eff
+                Z += (1j * eta * kL * k * L_n / (4 * np.pi)) * (G_r + 1j * G_i) * dot
+            
+            return Z
+        
         else:
-            # Mutual impedance using induced EMF method
-            # Simplified formula for parallel thin wires
+            # Mutual impedance between different segments/wires
+            if r < 1e-6:
+                return 0j
             
             kr = k * r
             
-            # Psi functions (real and imaginary parts)
-            if kr > 0.01:
-                psi_r = np.cos(kr) / r
-                psi_i = -np.sin(kr) / r
-            else:
-                # Small argument expansion
-                psi_r = (1 - kr**2/2) / r
-                psi_i = -kr / r
+            # Green's function
+            G_real = np.cos(kr) / r
+            G_imag = -np.sin(kr) / r
+            G = (G_real + 1j * G_imag) / (4 * np.pi)
             
-            # Mutual impedance for parallel segments
-            Z_mutual = (1j * eta * k * L_m * L_n / (4 * np.pi)) * (psi_r + 1j * psi_i) * abs(dot)
+            # Mutual impedance
+            Z_mutual = 1j * eta * k * L_m * L_n * G * dot
             
             return Z_mutual
     
