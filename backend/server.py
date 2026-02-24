@@ -657,10 +657,10 @@ class MMANACalculator:
                 gain_total=10 * np.log10(max(power_total / P_ref * 4 * np.pi, 1e-30))
             ))
         
-        # Calculate actual gain (dBi)
+        # Calculate actual gain at peak direction (dBi)
         E_front_t, E_front_p = self._calculate_far_field(I_vector, max_elevation, 0)
         P_front = np.abs(E_front_t)**2 + np.abs(E_front_p)**2
-        gain_dbi = 10 * np.log10(max(P_front / P_ref * 4 * np.pi, 1e-30))
+        gain_dbi = 10 * np.log10(max(P_front / P_ref, 1e-30))
         
         # F/B ratio (MMANA-GAL uses 120° rear sector by default)
         rear_gains = []
