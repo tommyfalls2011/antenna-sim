@@ -1,5 +1,4 @@
 from fastapi import FastAPI, APIRouter, HTTPException
-from fastapi.responses import StreamingResponse
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -13,8 +12,6 @@ from datetime import datetime, timezone
 import numpy as np
 from scipy import linalg
 import math
-import io
-import json
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
@@ -24,60 +21,73 @@ mongo_url = os.environ['MONGO_URL']
 client = AsyncIOMotorClient(mongo_url)
 db = client[os.environ['DB_NAME']]
 
-# Create the main app
 app = FastAPI()
 api_router = APIRouter(prefix="/api")
 
-# Configure logging
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(name)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
 
-# Constants
-SPEED_OF_LIGHT = 299792458  # m/s
-Z0 = 376.730313668  # Free space impedance
+# Constants (MMANA-GAL style)
+SPEED_OF_LIGHT = 299792458.0  # m/s
+MU_0 = 4 * np.pi * 1e-7  # Permeability of free space
+EPSILON_0 = 8.854187817e-12  # Permittivity of free space
+Z0_FREE = 376.730313668  # Free space impedance (ohms)
 
-# ============= MODELS =============
+# ============= MODELS (MMANA-GAL Style) =============
 
 class WireElement(BaseModel):
+    """Wire definition matching MMANA-GAL format: X1,Y1,Z1,X2,Y2,Z2,R,SEG"""
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    x1: float = 0.0
-    y1: float = 0.0
-    z1: float = 0.0
-    x2: float = 0.0
-    y2: float = 0.0
-    z2: float = 0.0
-    radius: float = 0.001  # meters (1mm default)
-    segments: int = 11
+    x1: float = 0.0  # X-axis starting position (meters)
+    y1: float = 0.0  # Y-axis starting position (meters)
+    z1: float = 0.0  # Z-axis starting position (meters)
+    x2: float = 0.0  # X-axis ending position (meters)
+    y2: float = 0.0  # Y-axis ending position (meters)
+    z2: float = 0.0  # Z-axis ending position (meters)
+    radius: float = 0.001  # Wire radius in meters (R in MMANA-GAL is mm, we use m)
+    segments: int = -1  # SEG: -1=tapering (default), 0=auto regular, >0=manual
     element_type: str = "director"  # reflector, driven, director
 
 class Source(BaseModel):
+    """Source definition - MMANA-GAL style: Pulse position, Phase, Voltage"""
     wire_id: str
-    position: float = 0.5  # 0.0-1.0, center by default
-    voltage: float = 1.0
-    phase: float = 0.0
+    position: float = 0.5  # 0.0-1.0 along wire (W#C = center)
+    voltage: float = 1.0  # Voltage magnitude
+    phase: float = 0.0  # Phase in degrees
 
 class Load(BaseModel):
+    """Lumped constant load - MMANA-GAL style: LC, R+jX, or S-parameter"""
     wire_id: str
     position: float = 0.5
-    load_type: str = "RLC"  # RLC, R+jX
-    resistance: float = 0.0
-    inductance: float = 0.0  # uH
-    capacitance: float = 0.0  # pF
+    load_type: str = "LC"  # LC, RjX, S
+    resistance: float = 0.0  # R in ohms
+    reactance: float = 0.0  # jX in ohms (for RjX type)
+    inductance: float = 0.0  # L in uH (for LC type)
+    capacitance: float = 0.0  # C in pF (for LC type)
+    q_factor: float = 0.0  # Q (0 = lossless)
+
+class SegmentationParams(BaseModel):
+    """MMANA-GAL segmentation parameters"""
+    dm1: int = 400  # Start interval for tapering (lambda/DM1)
+    dm2: int = 40   # End interval for tapering (lambda/DM2)
+    sc: float = 2.0  # Easing parameter (1 < SC < 3)
+    ec: int = 1     # Number of DM1 segments at tapering end
 
 class AntennaDesign(BaseModel):
     model_config = ConfigDict(extra="ignore")
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     name: str
     description: str = ""
-    antenna_type: str = "yagi"  # yagi, dipole, quad, log-periodic, custom
+    antenna_type: str = "yagi"
     frequency: float = 144.0  # MHz
     wires: List[WireElement] = []
     sources: List[Source] = []
     loads: List[Load] = []
-    height: float = 10.0  # meters above ground
+    height: float = 10.0  # Add height (meters above ground)
     ground_type: str = "free_space"  # free_space, perfect, real
-    ground_conductivity: float = 5.0  # mS/m
-    ground_permittivity: float = 13.0
+    ground_conductivity: float = 5.0  # mS/m (for real ground)
+    ground_permittivity: float = 13.0  # Dielectric constant
+    segmentation: SegmentationParams = Field(default_factory=SegmentationParams)
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
@@ -93,6 +103,7 @@ class AntennaDesignCreate(BaseModel):
     ground_type: str = "free_space"
     ground_conductivity: float = 5.0
     ground_permittivity: float = 13.0
+    segmentation: Optional[SegmentationParams] = None
 
 class CalculationRequest(BaseModel):
     design: AntennaDesignCreate
@@ -122,53 +133,144 @@ class CalculationResult(BaseModel):
     far_field_v: List[FarFieldPoint] = []
     smith_chart_point: Dict[str, float] = {}
 
-# ============= ANTENNA CALCULATION ENGINE (MININEC-3 Style) =============
+# ============= MMANA-GAL STYLE CALCULATION ENGINE =============
 
-class AntennaCalculator:
-    """MININEC-3 moment method based antenna calculator"""
+class MMANACalculator:
+    """
+    MMANA-GAL style antenna calculator based on MININEC-3 moment method.
     
-    def __init__(self, frequency: float, wires: List[WireElement], sources: List[Source], 
-                 height: float = 10.0, ground_type: str = "free_space"):
-        self.frequency = frequency * 1e6  # Convert MHz to Hz
+    Key MMANA-GAL characteristics implemented:
+    - Tapering segmentation for improved accuracy
+    - EMF method for impedance matrix
+    - Far field calculation with ground reflection
+    - F/B ratio calculation over rear sector
+    """
+    
+    def __init__(self, frequency: float, wires: List[WireElement], sources: List[Source],
+                 loads: List[Load] = None, height: float = 10.0, ground_type: str = "free_space",
+                 ground_conductivity: float = 5.0, ground_permittivity: float = 13.0,
+                 segmentation: SegmentationParams = None):
+        
+        self.freq_mhz = frequency
+        self.frequency = frequency * 1e6  # Hz
         self.wavelength = SPEED_OF_LIGHT / self.frequency
         self.k = 2 * np.pi / self.wavelength  # Wave number
+        self.omega = 2 * np.pi * self.frequency
+        
         self.wires = wires
         self.sources = sources
+        self.loads = loads or []
         self.height = height
         self.ground_type = ground_type
+        self.ground_conductivity = ground_conductivity * 1e-3  # Convert mS/m to S/m
+        self.ground_permittivity = ground_permittivity
+        
+        self.seg_params = segmentation or SegmentationParams()
+        
         self.segments = []
         self.pulses = []
+        self.n_pulses = 0
         
+    def _apply_tapering(self, wire_length: float, n_base: int) -> List[float]:
+        """
+        MMANA-GAL tapering segmentation.
+        Segment lengths vary from (lambda/(SC*DM1)) to (lambda/DM2)
+        """
+        dm1 = self.seg_params.dm1
+        dm2 = self.seg_params.dm2
+        sc = self.seg_params.sc
+        
+        min_seg = self.wavelength / (sc * dm1)
+        max_seg = self.wavelength / dm2
+        
+        # Generate tapered segment lengths
+        segments = []
+        total_length = 0
+        position = 0
+        
+        # Use tapering from both ends toward center
+        half_length = wire_length / 2
+        half_segments = []
+        
+        current_seg = min_seg
+        while total_length < half_length:
+            seg_len = min(current_seg, half_length - total_length)
+            half_segments.append(seg_len)
+            total_length += seg_len
+            # Gradually increase segment length
+            current_seg = min(current_seg * sc, max_seg)
+        
+        # Mirror for full wire (center-symmetric)
+        segments = half_segments[::-1] + half_segments
+        
+        return segments
+    
     def _create_segments(self):
-        """Create wire segments with tapering for moment method"""
+        """Create wire segments with MMANA-GAL style tapering"""
         self.segments = []
+        
         for wire in self.wires:
             dx = wire.x2 - wire.x1
             dy = wire.y2 - wire.y1
             dz = wire.z2 - wire.z1
-            length = np.sqrt(dx**2 + dy**2 + dz**2)
-            n_seg = max(wire.segments, int(length / (self.wavelength / 20)))
+            wire_length = np.sqrt(dx**2 + dy**2 + dz**2)
             
-            for i in range(n_seg):
-                t0 = i / n_seg
-                t1 = (i + 1) / n_seg
+            if wire_length < 1e-10:
+                continue
+            
+            # Direction unit vector
+            ux = dx / wire_length
+            uy = dy / wire_length
+            uz = dz / wire_length
+            
+            # Determine segmentation
+            if wire.segments == -1:
+                # Tapering segmentation (MMANA-GAL default)
+                min_segs = max(5, int(wire_length / (self.wavelength / 10)))
+                seg_lengths = self._apply_tapering(wire_length, min_segs)
+            elif wire.segments == 0:
+                # Auto regular segmentation
+                n_seg = max(5, int(wire_length / (self.wavelength / 20)))
+                seg_lengths = [wire_length / n_seg] * n_seg
+            else:
+                # Manual segmentation
+                n_seg = wire.segments
+                seg_lengths = [wire_length / n_seg] * n_seg
+            
+            # Normalize segment lengths to match wire length
+            total = sum(seg_lengths)
+            seg_lengths = [s * wire_length / total for s in seg_lengths]
+            
+            # Create segments
+            position = 0
+            for i, seg_len in enumerate(seg_lengths):
+                t0 = position / wire_length
+                t1 = (position + seg_len) / wire_length
+                tc = (t0 + t1) / 2
+                
                 seg = {
                     'wire_id': wire.id,
+                    'wire_idx': self.wires.index(wire),
+                    'seg_idx': i,
                     'x1': wire.x1 + dx * t0,
                     'y1': wire.y1 + dy * t0,
                     'z1': wire.z1 + dz * t0,
                     'x2': wire.x1 + dx * t1,
                     'y2': wire.y1 + dy * t1,
                     'z2': wire.z1 + dz * t1,
+                    'center_x': wire.x1 + dx * tc,
+                    'center_y': wire.y1 + dy * tc,
+                    'center_z': wire.z1 + dz * tc + self.height,
+                    'length': seg_len,
                     'radius': wire.radius,
-                    'length': length / n_seg,
-                    'center_x': wire.x1 + dx * (t0 + t1) / 2,
-                    'center_y': wire.y1 + dy * (t0 + t1) / 2,
-                    'center_z': wire.z1 + dz * (t0 + t1) / 2 + self.height,
+                    'ux': ux,
+                    'uy': uy,
+                    'uz': uz,
                 }
                 self.segments.append(seg)
+                position += seg_len
         
-        # Create pulses at segment junctions
+        # Create pulses at segment centers (MININEC pulse model)
         self.pulses = []
         for i, seg in enumerate(self.segments):
             self.pulses.append({
@@ -178,119 +280,259 @@ class AntennaCalculator:
                 'z': seg['center_z'],
                 'length': seg['length'],
                 'radius': seg['radius'],
-                'wire_id': seg['wire_id']
+                'ux': seg['ux'],
+                'uy': seg['uy'],
+                'uz': seg['uz'],
+                'wire_id': seg['wire_id'],
+                'wire_idx': seg['wire_idx'],
             })
+        
+        self.n_pulses = len(self.pulses)
     
-    def _green_function(self, r: float) -> complex:
-        """Free space Green's function"""
-        if r < 1e-10:
-            return 0j
-        return np.exp(-1j * self.k * r) / (4 * np.pi * r)
+    def _psi_function(self, r: float, a: float, l: float) -> complex:
+        """
+        Thin-wire kernel (Pocklington equation).
+        Approximation for self-term and mutual impedance.
+        """
+        if r < a:
+            r = a  # Minimum distance is wire radius
+        
+        # Extended thin-wire kernel
+        kr = self.k * r
+        
+        if kr < 0.01:
+            # Small argument approximation
+            psi = 1 - 1j * kr - kr**2 / 2
+        else:
+            psi = np.exp(-1j * kr)
+        
+        return psi / (4 * np.pi * r)
     
-    def _mutual_impedance(self, pulse_m: dict, pulse_n: dict) -> complex:
-        """Calculate mutual impedance between two pulses using simplified EMF method"""
+    def _impedance_thin_wire(self, pulse_m: dict, pulse_n: dict) -> complex:
+        """
+        Calculate impedance matrix element using induced EMF method.
+        This follows MININEC-3 approach used in MMANA-GAL.
+        """
+        # Distance between pulse centers
         dx = pulse_m['x'] - pulse_n['x']
         dy = pulse_m['y'] - pulse_n['y']
         dz = pulse_m['z'] - pulse_n['z']
         r = np.sqrt(dx**2 + dy**2 + dz**2)
         
-        if r < 1e-10:
-            # Self impedance approximation
-            a = pulse_m['radius']
-            L = pulse_m['length']
-            # Improved self-impedance using King-Middleton
-            psi = 2 * np.log(L / a) - 1
-            Z_self = 1j * Z0 / (2 * np.pi) * self.k * L * (psi - 1j * np.pi/2)
-            return Z_self
-        
-        # Mutual impedance using induced EMF
         L_m = pulse_m['length']
         L_n = pulse_n['length']
+        a = pulse_m['radius']
         
-        G = self._green_function(r)
-        Z_mutual = 1j * self.k * Z0 * L_m * L_n * G
+        # Dot product of wire directions (for parallel wires)
+        dot = (pulse_m['ux'] * pulse_n['ux'] + 
+               pulse_m['uy'] * pulse_n['uy'] + 
+               pulse_m['uz'] * pulse_n['uz'])
         
-        # Ground reflection for real ground
+        if r < 1e-10:
+            # Self impedance - King-Middleton formula
+            # Ω = 2*ln(L/a) - 1 for thin wire
+            omega_factor = 2 * np.log(L_m / a) - 1
+            
+            # Self impedance of short dipole
+            Z_self = 1j * Z0_FREE * self.k * L_m / (2 * np.pi) * omega_factor
+            
+            # Add radiation resistance
+            R_rad = 20 * (self.k * L_m)**2
+            Z_self += R_rad
+            
+            return Z_self
+        
+        # Mutual impedance using simplified EMF method
+        # Based on sinusoidal current distribution assumption
+        
+        # Phase term
+        phase = np.exp(-1j * self.k * r)
+        
+        # Mutual impedance (simplified induced EMF)
+        # Z_mn = jωμ/(4π) * ∫∫ G(r) * (I_m · I_n) dl_m dl_n
+        
+        G = phase / (4 * np.pi * r)
+        
+        # For parallel or near-parallel segments
+        Z_mutual = 1j * self.omega * MU_0 * L_m * L_n * G * abs(dot)
+        
+        # Ground reflection (image theory)
         if self.ground_type != "free_space":
             z_image = -pulse_n['z']
             dz_img = pulse_m['z'] - z_image
             r_img = np.sqrt(dx**2 + dy**2 + dz_img**2)
-            G_img = self._green_function(r_img)
             
             if self.ground_type == "perfect":
-                reflection = -1.0
+                # Perfect ground: full reflection with phase reversal
+                reflection_coef = -1.0
             else:
-                reflection = -0.7  # Approximation for real ground
+                # Real ground: Fresnel reflection coefficient (simplified)
+                # For horizontal polarization near ground
+                epsilon_r = self.ground_permittivity - 1j * self.ground_conductivity / (self.omega * EPSILON_0)
+                sin_theta = pulse_m['z'] / r_img if r_img > 0 else 1
+                cos_theta = np.sqrt(1 - sin_theta**2)
+                
+                # Simplified reflection coefficient
+                reflection_coef = (sin_theta - np.sqrt(epsilon_r - cos_theta**2)) / \
+                                  (sin_theta + np.sqrt(epsilon_r - cos_theta**2))
+                reflection_coef = float(np.real(reflection_coef))
             
-            Z_mutual += reflection * 1j * self.k * Z0 * L_m * L_n * G_img
+            if r_img > 1e-10:
+                G_img = np.exp(-1j * self.k * r_img) / (4 * np.pi * r_img)
+                Z_mutual += reflection_coef * 1j * self.omega * MU_0 * L_m * L_n * G_img * abs(dot)
         
         return Z_mutual
     
     def _build_impedance_matrix(self) -> np.ndarray:
-        """Build the impedance matrix [Z]"""
-        n = len(self.pulses)
+        """Build the impedance matrix [Z] using MININEC-3 method"""
+        n = self.n_pulses
         Z = np.zeros((n, n), dtype=complex)
         
         for m in range(n):
             for n_idx in range(n):
-                Z[m, n_idx] = self._mutual_impedance(self.pulses[m], self.pulses[n_idx])
+                Z[m, n_idx] = self._impedance_thin_wire(self.pulses[m], self.pulses[n_idx])
+        
+        return Z
+    
+    def _apply_loads(self, Z: np.ndarray) -> np.ndarray:
+        """Apply lumped loads to impedance matrix (MMANA-GAL style)"""
+        for load in self.loads:
+            # Find pulse at load position
+            for i, pulse in enumerate(self.pulses):
+                if pulse['wire_id'] == load.wire_id:
+                    # Calculate load impedance
+                    if load.load_type == "RjX":
+                        Z_load = load.resistance + 1j * load.reactance
+                    elif load.load_type == "LC":
+                        # LC parallel circuit
+                        omega = self.omega
+                        Z_L = 1j * omega * load.inductance * 1e-6 if load.inductance > 0 else 1e12
+                        Z_C = -1j / (omega * load.capacitance * 1e-12) if load.capacitance > 0 else 1e12
+                        
+                        if load.inductance > 0 and load.capacitance > 0:
+                            Z_load = (Z_L * Z_C) / (Z_L + Z_C)
+                        elif load.inductance > 0:
+                            Z_load = Z_L
+                        else:
+                            Z_load = Z_C
+                        
+                        # Add Q factor loss
+                        if load.q_factor > 0:
+                            R_loss = abs(Z_load) / load.q_factor
+                            Z_load += R_loss
+                    else:
+                        Z_load = 0
+                    
+                    # Add load to diagonal
+                    Z[i, i] += Z_load
+                    break
         
         return Z
     
     def _build_excitation_vector(self) -> np.ndarray:
-        """Build the excitation voltage vector [V]"""
-        n = len(self.pulses)
-        V = np.zeros(n, dtype=complex)
+        """Build excitation voltage vector [V]"""
+        V = np.zeros(self.n_pulses, dtype=complex)
         
         for source in self.sources:
-            # Find the pulse closest to source position
+            # Find wire and pulse at source position
             for i, pulse in enumerate(self.pulses):
                 if pulse['wire_id'] == source.wire_id:
-                    # Simple center-fed source
+                    # Check if this is the center segment
                     wire = next((w for w in self.wires if w.id == source.wire_id), None)
                     if wire:
                         wire_center_y = (wire.y1 + wire.y2) / 2
-                        if abs(pulse['y'] - wire_center_y) < pulse['length']:
+                        # Simple center detection
+                        if abs(pulse['y'] - wire_center_y) < pulse['length'] * 1.5:
                             V[i] = source.voltage * np.exp(1j * np.radians(source.phase))
                             break
         
         return V
     
-    def _calculate_far_field(self, currents: np.ndarray, theta: float, phi: float) -> tuple:
-        """Calculate far field at given angles (theta=elevation from horizon, phi=azimuth)"""
-        theta_rad = np.radians(90 - theta)  # Convert to standard spherical
-        phi_rad = np.radians(phi)
+    def _calculate_far_field(self, currents: np.ndarray, theta_deg: float, phi_deg: float) -> tuple:
+        """
+        Calculate far field at given angles.
+        theta = elevation from horizon (0° = horizon, 90° = zenith)
+        phi = azimuth (0° = +X direction)
         
-        # Direction unit vector
-        kx = np.sin(theta_rad) * np.cos(phi_rad)
-        ky = np.sin(theta_rad) * np.sin(phi_rad)
-        kz = np.cos(theta_rad)
+        Returns (E_theta, E_phi) field components
+        """
+        # Convert to standard spherical (theta from Z-axis)
+        theta_std = np.radians(90 - theta_deg)
+        phi = np.radians(phi_deg)
+        
+        # Direction unit vectors
+        r_hat = np.array([
+            np.sin(theta_std) * np.cos(phi),
+            np.sin(theta_std) * np.sin(phi),
+            np.cos(theta_std)
+        ])
+        
+        theta_hat = np.array([
+            np.cos(theta_std) * np.cos(phi),
+            np.cos(theta_std) * np.sin(phi),
+            -np.sin(theta_std)
+        ])
+        
+        phi_hat = np.array([
+            -np.sin(phi),
+            np.cos(phi),
+            0
+        ])
         
         E_theta = 0j
         E_phi = 0j
         
         for i, pulse in enumerate(self.pulses):
-            # Phase from pulse position
-            phase = self.k * (pulse['x'] * kx + pulse['y'] * ky + pulse['z'] * kz)
+            # Position vector
+            r_vec = np.array([pulse['x'], pulse['y'], pulse['z']])
             
-            # Current contribution
-            I = currents[i] * pulse['length']
+            # Phase from position
+            phase = self.k * np.dot(r_vec, r_hat)
             
-            # Simple dipole radiation pattern
-            E_theta += I * np.exp(1j * phase) * np.sin(theta_rad)
-            E_phi += I * np.exp(1j * phase) * np.cos(theta_rad)
+            # Current direction (wire direction)
+            I_vec = currents[i] * pulse['length'] * np.array([pulse['ux'], pulse['uy'], pulse['uz']])
+            
+            # Far field contribution
+            exp_phase = np.exp(1j * phase)
+            
+            # E_theta and E_phi components
+            E_theta += np.dot(I_vec, theta_hat) * exp_phase
+            E_phi += np.dot(I_vec, phi_hat) * exp_phase
+        
+        # Scale factor
+        scale = 1j * self.omega * MU_0 / (4 * np.pi)
+        E_theta *= scale
+        E_phi *= scale
+        
+        # Ground reflection
+        if self.ground_type != "free_space" and theta_deg > 0:
+            # Image contribution (simplified)
+            for i, pulse in enumerate(self.pulses):
+                r_vec_img = np.array([pulse['x'], pulse['y'], -pulse['z']])
+                phase_img = self.k * np.dot(r_vec_img, r_hat)
+                I_vec = currents[i] * pulse['length'] * np.array([pulse['ux'], pulse['uy'], -pulse['uz']])
+                exp_phase_img = np.exp(1j * phase_img)
+                
+                if self.ground_type == "perfect":
+                    refl = -1.0
+                else:
+                    refl = -0.6  # Approximate real ground reflection
+                
+                E_theta += refl * np.dot(I_vec, theta_hat) * exp_phase_img * scale
+                E_phi += refl * np.dot(I_vec, phi_hat) * exp_phase_img * scale
         
         return E_theta, E_phi
     
     def calculate(self) -> CalculationResult:
-        """Main calculation routine"""
+        """Main MMANA-GAL style calculation routine"""
         self._create_segments()
         
-        if len(self.pulses) == 0:
+        if self.n_pulses == 0:
             return self._empty_result()
         
-        # Build and solve matrix equation [Z][I] = [V]
+        # Build and solve [Z][I] = [V]
         Z_matrix = self._build_impedance_matrix()
+        Z_matrix = self._apply_loads(Z_matrix)
         V_vector = self._build_excitation_vector()
         
         try:
@@ -299,57 +541,75 @@ class AntennaCalculator:
             logger.error(f"Matrix solve failed: {e}")
             return self._empty_result()
         
-        # Calculate input impedance at feed point
+        # Find feed point and calculate input impedance
         feed_idx = np.argmax(np.abs(V_vector))
-        if np.abs(I_vector[feed_idx]) > 1e-12:
+        if np.abs(I_vector[feed_idx]) > 1e-15:
             Z_in = V_vector[feed_idx] / I_vector[feed_idx]
         else:
             Z_in = 50 + 0j
         
-        R_in = Z_in.real
-        X_in = Z_in.imag
+        R_in = float(np.real(Z_in))
+        X_in = float(np.imag(Z_in))
         
-        # Calculate SWR (50 ohm reference)
+        # SWR calculation (50 ohm reference)
         Z0_ref = 50.0
         gamma = (Z_in - Z0_ref) / (Z_in + Z0_ref)
-        swr = (1 + np.abs(gamma)) / (1 - np.abs(gamma))
+        gamma_mag = float(np.abs(gamma))
+        
+        if gamma_mag < 0.999:
+            swr = (1 + gamma_mag) / (1 - gamma_mag)
+        else:
+            swr = 99.9
         swr = min(swr, 99.9)
         
-        # Calculate far field pattern
+        # Far field pattern calculation
         far_field_h = []
         far_field_v = []
+        
+        # Find elevation with maximum gain
         max_gain = -999
-        max_elevation = 0
+        max_elevation = 15
+        
+        for el in range(0, 91, 5):
+            E_theta, E_phi = self._calculate_far_field(I_vector, el, 0)
+            power = np.abs(E_theta)**2 + np.abs(E_phi)**2
+            gain_lin = power * 4 * np.pi  # Normalized
+            gain_db = 10 * np.log10(max(gain_lin, 1e-30))
+            
+            if gain_db > max_gain:
+                max_gain = gain_db
+                max_elevation = el
+        
+        # Reference power for gain normalization
+        P_ref = 0
+        for i in range(0, 360, 10):
+            for j in range(0, 91, 10):
+                E_t, E_p = self._calculate_far_field(I_vector, j, i)
+                P_ref += (np.abs(E_t)**2 + np.abs(E_p)**2) * np.cos(np.radians(j))
+        P_ref = P_ref / (36 * 10) if P_ref > 0 else 1
         
         # Horizontal pattern at peak elevation
-        for az in range(0, 360, 5):
-            for el in [0, 5, 10, 15, 20, 30, 45, 60, 90]:
-                E_theta, E_phi = self._calculate_far_field(I_vector, el, az)
-                power = np.abs(E_theta)**2 + np.abs(E_phi)**2
-                gain_db = 10 * np.log10(max(power, 1e-20)) + 2.15  # Approximate dBi
-                
-                if gain_db > max_gain:
-                    max_gain = gain_db
-                    max_elevation = el
-        
-        # Horizontal pattern at peak elevation
+        gains_h = []
         for az in range(0, 360, 2):
             E_theta, E_phi = self._calculate_far_field(I_vector, max_elevation, az)
             power_v = np.abs(E_theta)**2
             power_h = np.abs(E_phi)**2
             power_total = power_v + power_h
             
+            gain_total = 10 * np.log10(max(power_total / P_ref * 4 * np.pi, 1e-30))
+            gains_h.append(gain_total)
+            
             far_field_h.append(FarFieldPoint(
                 azimuth=az,
                 elevation=max_elevation,
-                gain_v=10 * np.log10(max(power_v, 1e-20)) + 2.15,
-                gain_h=10 * np.log10(max(power_h, 1e-20)) + 2.15,
-                gain_total=10 * np.log10(max(power_total, 1e-20)) + 2.15
+                gain_v=10 * np.log10(max(power_v / P_ref * 4 * np.pi, 1e-30)),
+                gain_h=10 * np.log10(max(power_h / P_ref * 4 * np.pi, 1e-30)),
+                gain_total=gain_total
             ))
         
         # Vertical pattern at azimuth 0
         for el in range(-5, 91, 2):
-            E_theta, E_phi = self._calculate_far_field(I_vector, el, 0)
+            E_theta, E_phi = self._calculate_far_field(I_vector, max(el, 0), 0)
             power_v = np.abs(E_theta)**2
             power_h = np.abs(E_phi)**2
             power_total = power_v + power_h
@@ -357,58 +617,68 @@ class AntennaCalculator:
             far_field_v.append(FarFieldPoint(
                 azimuth=0,
                 elevation=el,
-                gain_v=10 * np.log10(max(power_v, 1e-20)) + 2.15,
-                gain_h=10 * np.log10(max(power_h, 1e-20)) + 2.15,
-                gain_total=10 * np.log10(max(power_total, 1e-20)) + 2.15
+                gain_v=10 * np.log10(max(power_v / P_ref * 4 * np.pi, 1e-30)),
+                gain_h=10 * np.log10(max(power_h / P_ref * 4 * np.pi, 1e-30)),
+                gain_total=10 * np.log10(max(power_total / P_ref * 4 * np.pi, 1e-30))
             ))
         
-        # Calculate F/B ratio
-        E_front, _ = self._calculate_far_field(I_vector, max_elevation, 0)
-        E_back, _ = self._calculate_far_field(I_vector, max_elevation, 180)
-        fb_ratio = 20 * np.log10(max(np.abs(E_front) / max(np.abs(E_back), 1e-12), 0.01))
-        fb_ratio = min(max(fb_ratio, 0), 50)
+        # Calculate actual gain (dBi)
+        E_front_t, E_front_p = self._calculate_far_field(I_vector, max_elevation, 0)
+        P_front = np.abs(E_front_t)**2 + np.abs(E_front_p)**2
+        gain_dbi = 10 * np.log10(max(P_front / P_ref * 4 * np.pi, 1e-30))
         
-        # Smith chart normalized impedance
-        z_norm_real = R_in / Z0_ref
-        z_norm_imag = X_in / Z0_ref
+        # F/B ratio (MMANA-GAL uses 120° rear sector by default)
+        rear_gains = []
+        for az in range(120, 241, 5):  # 120° rear sector
+            E_t, E_p = self._calculate_far_field(I_vector, max_elevation, az)
+            rear_gains.append(np.abs(E_t)**2 + np.abs(E_p)**2)
         
-        # Current distribution
+        P_back = max(rear_gains) if rear_gains else 1e-30
+        fb_ratio = 10 * np.log10(max(P_front / P_back, 1e-30))
+        fb_ratio = float(min(max(fb_ratio, 0), 50))
+        
+        # Current distribution for visualization
         currents = []
+        max_current = max(np.abs(I_vector)) if len(I_vector) > 0 else 1
         for i, pulse in enumerate(self.pulses):
             currents.append({
                 'x': pulse['x'],
                 'y': pulse['y'],
                 'z': pulse['z'] - self.height,
-                'magnitude': float(np.abs(I_vector[i])),
+                'magnitude': float(np.abs(I_vector[i]) / max_current),
                 'phase': float(np.degrees(np.angle(I_vector[i]))),
                 'wire_id': pulse['wire_id']
             })
         
+        # Smith chart point
+        z_norm_real = R_in / Z0_ref
+        z_norm_imag = X_in / Z0_ref
+        
         return CalculationResult(
-            frequency=self.frequency / 1e6,
-            impedance_real=float(R_in),
-            impedance_imag=float(X_in),
+            frequency=self.freq_mhz,
+            impedance_real=R_in,
+            impedance_imag=X_in,
             swr=float(swr),
-            gain=float(max_gain),
-            gain_dbd=float(max_gain - 2.15),
-            fb_ratio=float(fb_ratio),
+            gain=float(gain_dbi),
+            gain_dbd=float(gain_dbi - 2.15),
+            fb_ratio=fb_ratio,
             elevation_angle=float(max_elevation),
             currents=currents,
             far_field_h=far_field_h,
             far_field_v=far_field_v,
             smith_chart_point={
-                'real': float(z_norm_real),
-                'imag': float(z_norm_imag),
-                'gamma_real': float(gamma.real),
-                'gamma_imag': float(gamma.imag),
-                'gamma_mag': float(np.abs(gamma)),
+                'real': z_norm_real,
+                'imag': z_norm_imag,
+                'gamma_real': float(np.real(gamma)),
+                'gamma_imag': float(np.imag(gamma)),
+                'gamma_mag': gamma_mag,
                 'gamma_angle': float(np.degrees(np.angle(gamma)))
             }
         )
     
     def _empty_result(self) -> CalculationResult:
         return CalculationResult(
-            frequency=self.frequency / 1e6,
+            frequency=self.freq_mhz,
             impedance_real=50.0,
             impedance_imag=0.0,
             swr=1.0,
@@ -422,91 +692,123 @@ class AntennaCalculator:
             smith_chart_point={'real': 1.0, 'imag': 0.0, 'gamma_real': 0, 'gamma_imag': 0, 'gamma_mag': 0, 'gamma_angle': 0}
         )
 
-# ============= ANTENNA PRESETS =============
+# ============= MMANA-GAL STYLE PRESETS =============
 
 def create_yagi_preset(frequency: float, num_elements: int = 3) -> List[WireElement]:
-    """Create a Yagi-Uda antenna preset"""
+    """
+    Create Yagi-Uda antenna with MMANA-GAL style dimensions.
+    Based on NBS/DL6WU design guidelines.
+    """
     wavelength = SPEED_OF_LIGHT / (frequency * 1e6)
     elements = []
     
-    # Reflector (slightly longer than dipole)
-    reflector_length = wavelength * 0.495
+    # Element diameter (typical for VHF/UHF)
+    radius = wavelength * 0.003  # ~3mm for 2m, ~1mm for 70cm
+    
+    # Reflector: 0.495λ, positioned at X=0
+    ref_length = wavelength * 0.495
     elements.append(WireElement(
-        x1=0, y1=-reflector_length/2, z1=0,
-        x2=0, y2=reflector_length/2, z2=0,
-        radius=wavelength * 0.001,
+        x1=0, y1=-ref_length/2, z1=0,
+        x2=0, y2=ref_length/2, z2=0,
+        radius=radius,
+        segments=-1,
         element_type="reflector"
     ))
     
-    # Driven element (dipole)
-    driven_length = wavelength * 0.47
-    spacing = wavelength * 0.2
+    # Driven element: 0.473λ, spacing 0.2λ from reflector
+    driven_length = wavelength * 0.473
+    driven_pos = wavelength * 0.2
     elements.append(WireElement(
-        x1=spacing, y1=-driven_length/2, z1=0,
-        x2=spacing, y2=driven_length/2, z2=0,
-        radius=wavelength * 0.001,
+        x1=driven_pos, y1=-driven_length/2, z1=0,
+        x2=driven_pos, y2=driven_length/2, z2=0,
+        radius=radius,
+        segments=-1,
         element_type="driven"
     ))
     
-    # Directors (shorter)
-    director_length = wavelength * 0.44
-    for i in range(num_elements - 2):
-        dir_spacing = spacing + wavelength * 0.25 * (i + 1)
+    # Directors (DL6WU optimized spacing)
+    # D1: 0.440λ, 0.075λ from driven
+    # Dn: progressive shortening and spacing
+    director_data = [
+        (0.440, 0.075),  # D1
+        (0.435, 0.18),   # D2
+        (0.430, 0.18),   # D3
+        (0.425, 0.18),   # D4
+        (0.420, 0.20),   # D5
+        (0.415, 0.20),   # D6
+    ]
+    
+    current_pos = driven_pos
+    for i in range(min(num_elements - 2, len(director_data))):
+        length_factor, spacing_factor = director_data[i]
+        current_pos += wavelength * spacing_factor
+        dir_length = wavelength * length_factor
+        
         elements.append(WireElement(
-            x1=dir_spacing, y1=-director_length/2, z1=0,
-            x2=dir_spacing, y2=director_length/2, z2=0,
-            radius=wavelength * 0.001,
+            x1=current_pos, y1=-dir_length/2, z1=0,
+            x2=current_pos, y2=dir_length/2, z2=0,
+            radius=radius,
+            segments=-1,
             element_type="director"
         ))
-        director_length *= 0.97  # Each director slightly shorter
     
     return elements
 
 def create_dipole_preset(frequency: float) -> List[WireElement]:
-    """Create a simple dipole antenna"""
+    """Create half-wave dipole"""
     wavelength = SPEED_OF_LIGHT / (frequency * 1e6)
-    dipole_length = wavelength * 0.47
+    dipole_length = wavelength * 0.473  # Slightly short for real-world
+    radius = wavelength * 0.002
     
     return [WireElement(
         x1=0, y1=-dipole_length/2, z1=0,
         x2=0, y2=dipole_length/2, z2=0,
-        radius=wavelength * 0.001,
+        radius=radius,
+        segments=-1,
         element_type="driven"
     )]
 
 def create_quad_preset(frequency: float) -> List[WireElement]:
-    """Create a quad loop antenna"""
+    """Create full-wave quad loop"""
     wavelength = SPEED_OF_LIGHT / (frequency * 1e6)
+    # Full wave quad: perimeter = λ, each side = λ/4
     side = wavelength / 4
+    radius = wavelength * 0.001
     
-    # Single quad loop (4 wires forming a square)
-    elements = [
-        WireElement(x1=0, y1=-side/2, z1=-side/2, x2=0, y2=side/2, z2=-side/2, radius=wavelength*0.001, element_type="driven"),
-        WireElement(x1=0, y1=side/2, z1=-side/2, x2=0, y2=side/2, z2=side/2, radius=wavelength*0.001, element_type="driven"),
-        WireElement(x1=0, y1=side/2, z1=side/2, x2=0, y2=-side/2, z2=side/2, radius=wavelength*0.001, element_type="driven"),
-        WireElement(x1=0, y1=-side/2, z1=side/2, x2=0, y2=-side/2, z2=-side/2, radius=wavelength*0.001, element_type="driven"),
+    # Diamond orientation (rotated 45°)
+    half_diag = side * np.sqrt(2) / 2
+    
+    return [
+        WireElement(x1=0, y1=0, z1=-half_diag, x2=0, y2=half_diag, z2=0, radius=radius, segments=-1, element_type="driven"),
+        WireElement(x1=0, y1=half_diag, z1=0, x2=0, y2=0, z2=half_diag, radius=radius, segments=-1, element_type="driven"),
+        WireElement(x1=0, y1=0, z1=half_diag, x2=0, y2=-half_diag, z2=0, radius=radius, segments=-1, element_type="driven"),
+        WireElement(x1=0, y1=-half_diag, z1=0, x2=0, y2=0, z2=-half_diag, radius=radius, segments=-1, element_type="driven"),
     ]
-    return elements
 
 def create_log_periodic_preset(frequency: float) -> List[WireElement]:
-    """Create a log-periodic dipole array"""
+    """Create log-periodic dipole array (LPDA)"""
     wavelength = SPEED_OF_LIGHT / (frequency * 1e6)
-    tau = 0.9  # Design ratio
-    sigma = 0.15  # Spacing ratio
+    
+    # LPDA design parameters
+    tau = 0.93  # Scale factor
+    sigma = 0.06  # Spacing factor
     
     elements = []
-    L = wavelength * 0.47  # Start length
-    d = 0  # Position
+    L = wavelength * 0.52  # Longest element
+    pos = 0
+    radius = wavelength * 0.002
     
-    for i in range(5):
+    for i in range(6):
         elements.append(WireElement(
-            x1=d, y1=-L/2, z1=0,
-            x2=d, y2=L/2, z2=0,
-            radius=wavelength * 0.001,
-            element_type="driven" if i == 2 else "director"
+            x1=pos, y1=-L/2, z1=0,
+            x2=pos, y2=L/2, z2=0,
+            radius=radius,
+            segments=-1,
+            element_type="driven" if i == 3 else "director"
         ))
-        spacing = sigma * L
-        d += spacing
+        
+        spacing = sigma * 2 * L
+        pos += spacing
         L *= tau
     
     return elements
@@ -515,11 +817,10 @@ def create_log_periodic_preset(frequency: float) -> List[WireElement]:
 
 @api_router.get("/")
 async def root():
-    return {"message": "Antenna Design Pro API", "version": "1.0.0"}
+    return {"message": "Antenna Design Pro API (MMANA-GAL Style)", "version": "2.0.0"}
 
 @api_router.get("/designs", response_model=List[AntennaDesign])
 async def get_designs():
-    """Get all saved antenna designs"""
     designs = await db.antenna_designs.find({}, {"_id": 0}).to_list(100)
     for design in designs:
         if isinstance(design.get('created_at'), str):
@@ -530,7 +831,6 @@ async def get_designs():
 
 @api_router.get("/designs/{design_id}", response_model=AntennaDesign)
 async def get_design(design_id: str):
-    """Get a single antenna design"""
     design = await db.antenna_designs.find_one({"id": design_id}, {"_id": 0})
     if not design:
         raise HTTPException(status_code=404, detail="Design not found")
@@ -542,23 +842,21 @@ async def get_design(design_id: str):
 
 @api_router.post("/designs", response_model=AntennaDesign)
 async def create_design(design: AntennaDesignCreate):
-    """Create a new antenna design"""
     design_obj = AntennaDesign(**design.model_dump())
     doc = design_obj.model_dump()
     doc['created_at'] = doc['created_at'].isoformat()
     doc['updated_at'] = doc['updated_at'].isoformat()
-    
-    # Convert wire elements
     doc['wires'] = [w.model_dump() if hasattr(w, 'model_dump') else w for w in doc['wires']]
     doc['sources'] = [s.model_dump() if hasattr(s, 'model_dump') else s for s in doc['sources']]
     doc['loads'] = [l.model_dump() if hasattr(l, 'model_dump') else l for l in doc['loads']]
+    if doc.get('segmentation'):
+        doc['segmentation'] = doc['segmentation'].model_dump() if hasattr(doc['segmentation'], 'model_dump') else doc['segmentation']
     
     await db.antenna_designs.insert_one(doc)
     return design_obj
 
 @api_router.put("/designs/{design_id}", response_model=AntennaDesign)
 async def update_design(design_id: str, design: AntennaDesignCreate):
-    """Update an existing antenna design"""
     existing = await db.antenna_designs.find_one({"id": design_id})
     if not existing:
         raise HTTPException(status_code=404, detail="Design not found")
@@ -580,7 +878,6 @@ async def update_design(design_id: str, design: AntennaDesignCreate):
 
 @api_router.delete("/designs/{design_id}")
 async def delete_design(design_id: str):
-    """Delete an antenna design"""
     result = await db.antenna_designs.delete_one({"id": design_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Design not found")
@@ -588,42 +885,43 @@ async def delete_design(design_id: str):
 
 @api_router.post("/calculate", response_model=List[CalculationResult])
 async def calculate_antenna(request: CalculationRequest):
-    """Calculate antenna characteristics"""
     design = request.design
     
     if len(design.wires) == 0:
         raise HTTPException(status_code=400, detail="No wire elements defined")
     
-    # Convert wires to WireElement objects
     wires = [WireElement(**w) if isinstance(w, dict) else w for w in design.wires]
     
-    # Create default source if none provided
     sources = design.sources
     if len(sources) == 0:
-        # Find driven element
         driven_wire = next((w for w in wires if w.element_type == "driven"), wires[0])
         sources = [Source(wire_id=driven_wire.id)]
     else:
         sources = [Source(**s) if isinstance(s, dict) else s for s in sources]
     
+    loads = [Load(**l) if isinstance(l, dict) else l for l in design.loads] if design.loads else []
+    
+    seg_params = SegmentationParams(**(design.segmentation.model_dump() if hasattr(design.segmentation, 'model_dump') else design.segmentation)) if design.segmentation else None
+    
     results = []
     
     if request.freq_start and request.freq_end:
-        # Frequency sweep
         freqs = np.linspace(request.freq_start, request.freq_end, request.freq_steps)
         for freq in freqs:
-            calc = AntennaCalculator(freq, wires, sources, design.height, design.ground_type)
+            calc = MMANACalculator(freq, wires, sources, loads, design.height, 
+                                   design.ground_type, design.ground_conductivity,
+                                   design.ground_permittivity, seg_params)
             results.append(calc.calculate())
     else:
-        # Single frequency
-        calc = AntennaCalculator(design.frequency, wires, sources, design.height, design.ground_type)
+        calc = MMANACalculator(design.frequency, wires, sources, loads, design.height,
+                               design.ground_type, design.ground_conductivity,
+                               design.ground_permittivity, seg_params)
         results.append(calc.calculate())
     
     return results
 
 @api_router.get("/presets/{preset_type}")
 async def get_preset(preset_type: str, frequency: float = 144.0, elements: int = 3):
-    """Get antenna preset configuration"""
     if preset_type == "yagi":
         wires = create_yagi_preset(frequency, elements)
     elif preset_type == "dipole":
@@ -635,7 +933,6 @@ async def get_preset(preset_type: str, frequency: float = 144.0, elements: int =
     else:
         raise HTTPException(status_code=400, detail="Unknown preset type")
     
-    # Find driven element for source
     driven_wire = next((w for w in wires if w.element_type == "driven"), wires[0])
     
     return {
@@ -643,7 +940,6 @@ async def get_preset(preset_type: str, frequency: float = 144.0, elements: int =
         "sources": [{"wire_id": driven_wire.id, "position": 0.5, "voltage": 1.0, "phase": 0.0}]
     }
 
-# Include router
 app.include_router(api_router)
 
 app.add_middleware(
