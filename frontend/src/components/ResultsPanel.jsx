@@ -27,7 +27,7 @@ export default function ResultsPanel({ results }) {
               Frequency
             </div>
             <div className="text-xl font-mono font-bold text-foreground">
-              {results.frequency.toFixed(2)}
+              {results.frequency.toFixed(3)}
               <span className="text-sm text-muted-foreground ml-1">MHz</span>
             </div>
           </div>

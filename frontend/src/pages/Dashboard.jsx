@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import axios from "axios";
 import { 
   Radio, Save, FolderOpen, Download, Play, Settings2, 
-  Plus, Trash2, GripVertical, Antenna, Waves, Target, Ruler, Zap
+  Plus, Trash2, GripVertical, Antenna, Waves, Target, Ruler, Zap, ChevronUp, ChevronDown
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
