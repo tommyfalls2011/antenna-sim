@@ -50,8 +50,8 @@ export default function Dashboard() {
   const [isCalculating, setIsCalculating] = useState(false);
   const [selectedWire, setSelectedWire] = useState(null);
   const [saveDialogOpen, setSaveDialogOpen] = useState(false);
-  const [sweepStart, setSweepStart] = useState(140);
-  const [sweepEnd, setSweepEnd] = useState(148);
+  const [sweepStartInput, setSweepStartInput] = useState("140");
+  const [sweepEndInput, setSweepEndInput] = useState("148");
   const [useInches, setUseInches] = useState(false);
   const [freqInput, setFreqInput] = useState("144.0");
   const [heightInput, setHeightInput] = useState("10.0");
@@ -134,8 +134,8 @@ export default function Dashboard() {
     
     // Update sweep range based on frequency
     const bw = freq * 0.03; // 3% bandwidth
-    setSweepStart(Math.max(MIN_FREQ, parseFloat((freq - bw).toFixed(3))));
-    setSweepEnd(Math.min(MAX_FREQ, parseFloat((freq + bw).toFixed(3))));
+    setSweepStartInput(Math.max(MIN_FREQ, freq - bw).toFixed(3));
+    setSweepEndInput(Math.min(MAX_FREQ, freq + bw).toFixed(3));
   }, [freqInput]);
 
   // Handle height change
@@ -157,9 +157,16 @@ export default function Dashboard() {
 
     setIsCalculating(true);
     try {
+      const sweepStart = parseFloat(sweepStartInput) || design.frequency - 4;
+      const sweepEnd = parseFloat(sweepEndInput) || design.frequency + 4;
+      
       const payload = {
         design,
-        ...(sweep ? { freq_start: sweepStart, freq_end: sweepEnd, freq_steps: 21 } : {})
+        ...(sweep ? { 
+          freq_start: Math.max(MIN_FREQ, Math.min(sweepStart, MAX_FREQ)), 
+          freq_end: Math.max(MIN_FREQ, Math.min(sweepEnd, MAX_FREQ)), 
+          freq_steps: 21 
+        } : {})
       };
 
       const response = await axios.post(`${API}/calculate`, payload);
@@ -179,7 +186,7 @@ export default function Dashboard() {
     } finally {
       setIsCalculating(false);
     }
-  }, [design, sweepStart, sweepEnd]);
+  }, [design, sweepStartInput, sweepEndInput]);
 
   // Save design
   const saveDesign = useCallback(async () => {
@@ -545,11 +552,8 @@ export default function Dashboard() {
                 <Input
                   type="text"
                   inputMode="decimal"
-                  value={sweepStart}
-                  onChange={(e) => {
-                    const val = parseFloat(e.target.value);
-                    if (!isNaN(val)) setSweepStart(Math.max(MIN_FREQ, Math.min(val, MAX_FREQ)));
-                  }}
+                  value={sweepStartInput}
+                  onChange={(e) => setSweepStartInput(e.target.value)}
                   className="font-mono text-xs"
                   placeholder="Start MHz"
                   data-testid="sweep-start-input"
@@ -557,11 +561,8 @@ export default function Dashboard() {
                 <Input
                   type="text"
                   inputMode="decimal"
-                  value={sweepEnd}
-                  onChange={(e) => {
-                    const val = parseFloat(e.target.value);
-                    if (!isNaN(val)) setSweepEnd(Math.max(MIN_FREQ, Math.min(val, MAX_FREQ)));
-                  }}
+                  value={sweepEndInput}
+                  onChange={(e) => setSweepEndInput(e.target.value)}
                   className="font-mono text-xs"
                   placeholder="End MHz"
                   data-testid="sweep-end-input"
