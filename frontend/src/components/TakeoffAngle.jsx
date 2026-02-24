@@ -11,222 +11,275 @@ export default function TakeoffAngle({ data = [] }) {
     const width = svgRef.current.clientWidth;
     const height = svgRef.current.clientHeight;
     
-    // Layout: Center at bottom, 0° pointing right (horizon), 90° pointing up (zenith)
-    const margin = { top: 60, right: 50, bottom: 50, left: 50 };
+    // Antenna is at bottom center, lobes radiate upward
+    const margin = { top: 50, right: 30, bottom: 60, left: 30 };
+    const chartWidth = width - margin.left - margin.right;
     const chartHeight = height - margin.top - margin.bottom;
-    const radius = Math.min((width - margin.left - margin.right) / 2, chartHeight) - 10;
-    const centerX = width / 2;
-    const centerY = height - margin.bottom;
+    const radius = Math.min(chartWidth / 2, chartHeight) - 10;
+    
+    // Antenna position at bottom center
+    const antennaX = width / 2;
+    const antennaY = height - margin.bottom;
 
     svg.selectAll("*").remove();
 
     const g = svg.append("g");
 
-    // Draw ground (brown line at bottom)
+    // Ground line
     g.append("line")
-      .attr("x1", centerX - radius - 40)
-      .attr("x2", centerX + radius + 40)
-      .attr("y1", centerY)
-      .attr("y2", centerY)
-      .attr("stroke", "#8B4513")
+      .attr("x1", 0)
+      .attr("x2", width)
+      .attr("y1", antennaY)
+      .attr("y2", antennaY)
+      .attr("stroke", "#5d4037")
       .attr("stroke-width", 4);
 
+    // Ground fill (earth below)
+    g.append("rect")
+      .attr("x", 0)
+      .attr("y", antennaY)
+      .attr("width", width)
+      .attr("height", margin.bottom)
+      .attr("fill", "#3e2723")
+      .attr("opacity", 0.5);
+
     // Ground hatching
-    for (let i = -radius - 30; i < radius + 30; i += 12) {
+    for (let i = 0; i < width; i += 20) {
       g.append("line")
-        .attr("x1", centerX + i)
-        .attr("x2", centerX + i - 8)
-        .attr("y1", centerY + 2)
-        .attr("y2", centerY + 12)
-        .attr("stroke", "#8B4513")
-        .attr("stroke-width", 1.5)
-        .attr("opacity", 0.5);
+        .attr("x1", i)
+        .attr("x2", i - 10)
+        .attr("y1", antennaY + 2)
+        .attr("y2", antennaY + 15)
+        .attr("stroke", "#5d4037")
+        .attr("stroke-width", 1)
+        .attr("opacity", 0.4);
     }
 
-    g.append("text")
-      .attr("x", centerX)
-      .attr("y", centerY + 30)
-      .attr("text-anchor", "middle")
-      .attr("fill", "#8B4513")
-      .attr("font-size", "11px")
-      .attr("font-family", "Barlow Condensed, sans-serif")
-      .attr("letter-spacing", "0.15em")
-      .text("GROUND");
+    // Antenna symbol at center bottom
+    g.append("line")
+      .attr("x1", antennaX)
+      .attr("x2", antennaX)
+      .attr("y1", antennaY)
+      .attr("y2", antennaY - 25)
+      .attr("stroke", "#f59e0b")
+      .attr("stroke-width", 3);
+    
+    g.append("circle")
+      .attr("cx", antennaX)
+      .attr("cy", antennaY - 25)
+      .attr("r", 5)
+      .attr("fill", "#f59e0b");
 
-    // dB level arcs
-    const dbLevels = [0, -3, -6, -10, -20];
+    // Elevation angle arc guides (from antenna going up)
+    // 0° = horizon (right), 90° = straight up
+    const angleGuides = [15, 30, 45, 60, 75, 90];
+    
+    angleGuides.forEach(angle => {
+      const angleRad = angle * Math.PI / 180;
+      const x = antennaX + radius * Math.cos(angleRad);
+      const y = antennaY - radius * Math.sin(angleRad);
+      
+      // Dashed guide line
+      g.append("line")
+        .attr("x1", antennaX)
+        .attr("y1", antennaY)
+        .attr("x2", x)
+        .attr("y2", y)
+        .attr("stroke", "hsl(240 5% 25%)")
+        .attr("stroke-width", 0.5)
+        .attr("stroke-dasharray", "4,4")
+        .attr("opacity", 0.6);
+
+      // Angle label
+      const labelR = radius + 18;
+      g.append("text")
+        .attr("x", antennaX + labelR * Math.cos(angleRad))
+        .attr("y", antennaY - labelR * Math.sin(angleRad) + 4)
+        .attr("text-anchor", "middle")
+        .attr("fill", "hsl(240 5% 50%)")
+        .attr("font-size", "10px")
+        .attr("font-family", "JetBrains Mono, monospace")
+        .text(`${angle}°`);
+    });
+
+    // Horizon line label (0°)
+    g.append("text")
+      .attr("x", antennaX + radius + 18)
+      .attr("y", antennaY + 4)
+      .attr("text-anchor", "start")
+      .attr("fill", "hsl(240 5% 50%)")
+      .attr("font-size", "10px")
+      .attr("font-family", "JetBrains Mono, monospace")
+      .text("0°");
+
+    // Gain circles (dB scale)
+    const dbLevels = [-20, -10, -6, -3, 0];
     dbLevels.forEach(db => {
       const r = radius * (1 + db / 25);
-      if (r > 5) {
+      if (r > 10) {
+        // Quarter circle arc from horizon up
+        const arc = d3.arc()
+          .innerRadius(r)
+          .outerRadius(r)
+          .startAngle(-Math.PI / 2)  // top
+          .endAngle(0);               // right
+        
         g.append("path")
-          .attr("d", d3.arc()
-            .innerRadius(r)
-            .outerRadius(r)
-            .startAngle(-Math.PI / 2)  // Start at top (90° elevation)
-            .endAngle(0)               // End at right (0° elevation/horizon)
-          )
-          .attr("transform", `translate(${centerX}, ${centerY})`)
+          .attr("d", arc)
+          .attr("transform", `translate(${antennaX}, ${antennaY}) rotate(90)`)
           .attr("fill", "none")
-          .attr("stroke", db === 0 ? "hsl(240 5% 35%)" : "hsl(240 5% 20%)")
-          .attr("stroke-width", db === 0 ? 1.5 : 0.5)
-          .attr("stroke-dasharray", db === 0 ? "none" : "3,3");
-
-        // dB label on left side
-        g.append("text")
-          .attr("x", centerX - r - 8)
-          .attr("y", centerY + 4)
-          .attr("text-anchor", "end")
-          .attr("fill", "hsl(240 5% 50%)")
-          .attr("font-size", "9px")
-          .attr("font-family", "JetBrains Mono, monospace")
-          .text(`${db}dB`);
+          .attr("stroke", db === 0 ? "hsl(240 5% 30%)" : "hsl(240 5% 18%)")
+          .attr("stroke-width", db === 0 ? 1 : 0.5)
+          .attr("stroke-dasharray", db === 0 ? "none" : "2,4");
       }
     });
 
-    // Elevation angle grid lines: 0° (horizon/right), 90° (zenith/up)
-    [0, 15, 30, 45, 60, 75, 90].forEach(elev => {
-      // In this coordinate system:
-      // - 0° elevation = pointing right = angle 0 from positive X axis
-      // - 90° elevation = pointing up = angle 90° from positive X axis
-      const angleFromX = elev * Math.PI / 180;  // Convert elevation to radians
-      const x = centerX + radius * Math.cos(angleFromX);
-      const y = centerY - radius * Math.sin(angleFromX);
-      
-      // Radial line
-      g.append("line")
-        .attr("x1", centerX)
-        .attr("y1", centerY)
-        .attr("x2", x)
-        .attr("y2", y)
-        .attr("stroke", elev % 30 === 0 ? "hsl(240 5% 30%)" : "hsl(240 5% 20%)")
-        .attr("stroke-width", elev % 30 === 0 ? 1 : 0.5);
-
-      // Angle label
-      const labelR = radius + 22;
-      const labelX = centerX + labelR * Math.cos(angleFromX);
-      const labelY = centerY - labelR * Math.sin(angleFromX);
-      
-      g.append("text")
-        .attr("x", labelX)
-        .attr("y", labelY + (elev === 90 ? -5 : 4))
-        .attr("text-anchor", elev === 90 ? "middle" : (elev === 0 ? "start" : "middle"))
-        .attr("fill", "hsl(240 5% 60%)")
-        .attr("font-size", "11px")
-        .attr("font-family", "JetBrains Mono, monospace")
-        .text(`${elev}°`);
-    });
-
-    // Plot elevation pattern
+    // Plot the radiation pattern
     if (data.length > 0) {
       const maxGain = Math.max(...data.map(d => d.gain_total));
       const peakPoint = data.find(d => d.gain_total === maxGain);
       const peakElevation = peakPoint?.elevation || 0;
 
-      const normalizeGain = (gain) => {
+      // Normalize gain to radius
+      const gainToRadius = (gain) => {
         const dbFromMax = gain - maxGain;
-        return Math.max(0, 1 + dbFromMax / 25);
+        return radius * Math.max(0.05, 1 + dbFromMax / 25);
       };
 
-      // Build path data - elevation 0° = right, 90° = up
-      const pathData = data
+      // Build the lobe path - starts from antenna, goes up at elevation angles
+      const lobePoints = data
         .filter(d => d.elevation >= 0 && d.elevation <= 90)
         .map(d => {
-          const angleFromX = d.elevation * Math.PI / 180;
-          const r = radius * normalizeGain(d.gain_total);
+          const angleRad = d.elevation * Math.PI / 180;
+          const r = gainToRadius(d.gain_total);
           return {
-            x: centerX + r * Math.cos(angleFromX),
-            y: centerY - r * Math.sin(angleFromX),
+            x: antennaX + r * Math.cos(angleRad),
+            y: antennaY - r * Math.sin(angleRad),
             elevation: d.elevation,
             gain: d.gain_total
           };
         });
 
-      // Add center point at start and end to close the shape
-      pathData.unshift({ x: centerX, y: centerY });
-      pathData.push({ x: centerX, y: centerY });
+      // Add antenna point at start to close shape
+      lobePoints.unshift({ x: antennaX, y: antennaY, elevation: 0, gain: -30 });
 
-      // Filled area
-      const lineGen = d3.line().x(d => d.x).y(d => d.y).curve(d3.curveCardinal.tension(0.3));
+      // Draw filled lobe
+      const lobeLine = d3.line()
+        .x(d => d.x)
+        .y(d => d.y)
+        .curve(d3.curveCardinal.tension(0.4));
+
+      // Gradient fill for the lobe
+      const gradient = svg.append("defs")
+        .append("radialGradient")
+        .attr("id", "lobeGradient")
+        .attr("cx", "0%")
+        .attr("cy", "100%")
+        .attr("r", "100%");
       
+      gradient.append("stop")
+        .attr("offset", "0%")
+        .attr("stop-color", "#10b981")
+        .attr("stop-opacity", 0.6);
+      
+      gradient.append("stop")
+        .attr("offset", "100%")
+        .attr("stop-color", "#10b981")
+        .attr("stop-opacity", 0.1);
+
+      // Filled lobe area
       g.append("path")
-        .datum(pathData)
-        .attr("d", lineGen)
-        .attr("fill", "rgba(16, 185, 129, 0.3)")
+        .datum(lobePoints)
+        .attr("d", lobeLine)
+        .attr("fill", "url(#lobeGradient)")
         .attr("stroke", "none");
 
-      // Pattern outline (skip center points)
-      const outlineData = pathData.slice(1, -1);
+      // Lobe outline
       g.append("path")
-        .datum(outlineData)
-        .attr("d", d3.line().x(d => d.x).y(d => d.y).curve(d3.curveCardinal.tension(0.3)))
+        .datum(lobePoints.slice(1))  // Skip antenna point for outline
+        .attr("d", lobeLine)
         .attr("fill", "none")
         .attr("stroke", "#10b981")
-        .attr("stroke-width", 2.5);
+        .attr("stroke-width", 3);
 
-      // Mark peak take-off angle
-      if (peakPoint && peakElevation > 0) {
-        const peakAngle = peakElevation * Math.PI / 180;
-        const peakR = radius * normalizeGain(peakPoint.gain_total);
-        const peakX = centerX + peakR * Math.cos(peakAngle);
-        const peakY = centerY - peakR * Math.sin(peakAngle);
+      // Mark the peak (take-off angle)
+      if (peakElevation > 0) {
+        const peakAngleRad = peakElevation * Math.PI / 180;
+        const peakR = gainToRadius(peakPoint.gain_total);
+        const peakX = antennaX + peakR * Math.cos(peakAngleRad);
+        const peakY = antennaY - peakR * Math.sin(peakAngleRad);
 
-        // Dashed line to peak
+        // Line from antenna to peak
         g.append("line")
-          .attr("x1", centerX)
-          .attr("y1", centerY)
+          .attr("x1", antennaX)
+          .attr("y1", antennaY)
           .attr("x2", peakX)
           .attr("y2", peakY)
-          .attr("stroke", "#10b981")
+          .attr("stroke", "#fbbf24")
           .attr("stroke-width", 2)
-          .attr("stroke-dasharray", "6,4");
+          .attr("stroke-dasharray", "8,4");
 
         // Peak marker
         g.append("circle")
           .attr("cx", peakX)
           .attr("cy", peakY)
           .attr("r", 8)
-          .attr("fill", "#10b981")
+          .attr("fill", "#fbbf24")
           .attr("stroke", "#fff")
           .attr("stroke-width", 2);
 
-        // Peak label
-        const labelAngle = peakElevation * Math.PI / 180;
-        const labelR = radius + 50;
+        // Arc showing the take-off angle
+        const arcPath = d3.arc()
+          .innerRadius(50)
+          .outerRadius(50)
+          .startAngle(0)
+          .endAngle(-peakElevation * Math.PI / 180);
+
+        g.append("path")
+          .attr("d", arcPath)
+          .attr("transform", `translate(${antennaX}, ${antennaY})`)
+          .attr("fill", "none")
+          .attr("stroke", "#fbbf24")
+          .attr("stroke-width", 2);
+
+        // Angle annotation
+        const annotationR = 70;
+        const annotationAngle = (peakElevation / 2) * Math.PI / 180;
         g.append("text")
-          .attr("x", centerX + labelR * Math.cos(labelAngle))
-          .attr("y", centerY - labelR * Math.sin(labelAngle))
+          .attr("x", antennaX + annotationR * Math.cos(annotationAngle))
+          .attr("y", antennaY - annotationR * Math.sin(annotationAngle))
           .attr("text-anchor", "middle")
-          .attr("fill", "#10b981")
-          .attr("font-size", "13px")
+          .attr("fill", "#fbbf24")
+          .attr("font-size", "14px")
           .attr("font-weight", "bold")
           .attr("font-family", "JetBrains Mono, monospace")
-          .text(`← ${peakElevation}°`);
+          .text(`${peakElevation}°`);
       }
 
       // Title
       svg.append("text")
-        .attr("x", centerX)
-        .attr("y", 28)
+        .attr("x", width / 2)
+        .attr("y", 25)
         .attr("text-anchor", "middle")
         .attr("fill", "#10b981")
-        .attr("font-size", "22px")
+        .attr("font-size", "20px")
         .attr("font-weight", "600")
         .attr("font-family", "JetBrains Mono, monospace")
         .text(`Take-off Angle: ${peakElevation.toFixed(1)}°`);
 
       svg.append("text")
-        .attr("x", centerX)
-        .attr("y", 50)
+        .attr("x", width / 2)
+        .attr("y", 45)
         .attr("text-anchor", "middle")
         .attr("fill", "hsl(240 5% 55%)")
-        .attr("font-size", "13px")
+        .attr("font-size", "12px")
         .attr("font-family", "JetBrains Mono, monospace")
-        .text(`Peak Gain: ${maxGain.toFixed(1)} dB`);
+        .text(`Max Gain: ${maxGain.toFixed(1)} dB at ${peakElevation}° elevation`);
 
     } else {
       svg.append("text")
-        .attr("x", centerX)
-        .attr("y", 40)
+        .attr("x", width / 2)
+        .attr("y", 35)
         .attr("text-anchor", "middle")
         .attr("fill", "hsl(240 5% 45%)")
         .attr("font-size", "14px")
