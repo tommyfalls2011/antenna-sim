@@ -3,7 +3,45 @@ import {
   ResponsiveContainer, ReferenceLine, Legend 
 } from "recharts";
 
-export default function SWRChart({ data = [] }) {
+const C_LIGHT = 299792458;
+
+function computeMatchedSWR(dataPoint, gamma) {
+  if (!gamma || !dataPoint) return null;
+  const f = dataPoint.frequency * 1e6;
+  const k = (2 * Math.PI * f) / C_LIGHT;
+  const omega = 2 * Math.PI * f;
+  const n = gamma.step_up_ratio;
+  const Zg = gamma.z_gamma_ohms;
+  const Lg = gamma.rod_length_m;
+  const CpF = gamma.capacitor_pF;
+
+  const Ra = dataPoint.impedance_real;
+  const Xa = dataPoint.impedance_imag;
+
+  // Transformed impedance
+  const Rt = n * n * Ra;
+  const Xt = n * n * Xa;
+
+  // Stub reactance at this frequency
+  const Xstub = Zg * Math.tan(k * Lg);
+
+  // Capacitor reactance at this frequency
+  const Xcap = CpF > 0 ? -1e12 / (omega * CpF) : 0;
+
+  const Zreal = Rt;
+  const Zimag = Xt + Xstub + Xcap;
+
+  // SWR from matched impedance
+  const dR = Zreal - 50;
+  const gammaRe = (dR * (Zreal + 50) + Zimag * Zimag) / ((Zreal + 50) * (Zreal + 50) + Zimag * Zimag);
+  const gammaIm = (Zimag * 100) / ((Zreal + 50) * (Zreal + 50) + Zimag * Zimag);
+  const gammaMag = Math.sqrt(gammaRe * gammaRe + gammaIm * gammaIm);
+  
+  if (gammaMag >= 0.999) return 99.9;
+  return Math.min((1 + gammaMag) / (1 - gammaMag), 99.9);
+}
+
+export default function SWRChart({ data = [], gammaResult = null }) {
   if (data.length === 0) {
     return (
       <div className="h-[350px] flex items-center justify-center text-muted-foreground font-mono text-sm" data-testid="swr-chart-empty">
@@ -12,23 +50,29 @@ export default function SWRChart({ data = [] }) {
     );
   }
 
-  const chartData = data.map(d => ({
-    frequency: d.frequency,
-    swr: Math.min(d.swr, 10),
-    resistance: d.impedance_real,
-    reactance: d.impedance_imag,
-  }));
+  const chartData = data.map(d => {
+    const entry = {
+      frequency: d.frequency,
+      swr: Math.min(d.swr, 10),
+      resistance: d.impedance_real,
+      reactance: d.impedance_imag,
+    };
+    if (gammaResult) {
+      entry.swr_matched = Math.min(computeMatchedSWR(d, gammaResult) || d.swr, 10);
+    }
+    return entry;
+  });
 
   const CustomTooltip = ({ active, payload, label }) => {
     if (active && payload && payload.length) {
       return (
         <div className="bg-card border border-border p-3 rounded-md shadow-lg">
           <p className="text-xs font-mono text-muted-foreground mb-2">
-            {label?.toFixed(2)} MHz
+            {label?.toFixed(3)} MHz
           </p>
           {payload.map((entry, index) => (
             <p key={index} className="text-xs font-mono" style={{ color: entry.color }}>
-              {entry.name}: {entry.value?.toFixed(2)}{entry.name === 'SWR' ? ':1' : ' Ω'}
+              {entry.name}: {entry.value?.toFixed(2)}{entry.name.includes('SWR') ? ':1' : ' Ω'}
             </p>
           ))}
         </div>
@@ -49,7 +93,7 @@ export default function SWRChart({ data = [] }) {
               stroke="hsl(240 5% 50%)"
               fontSize={10}
               fontFamily="JetBrains Mono"
-              tickFormatter={(v) => v.toFixed(1)}
+              tickFormatter={(v) => v.toFixed(3)}
             />
             <YAxis 
               stroke="hsl(240 5% 50%)"
@@ -71,6 +115,18 @@ export default function SWRChart({ data = [] }) {
               dot={data.length <= 1}
               activeDot={{ r: 6, fill: 'hsl(0 84% 60%)' }}
             />
+            {gammaResult && (
+              <Line 
+                type="monotone" 
+                dataKey="swr_matched" 
+                name="SWR (Gamma)"
+                stroke="hsl(160 84% 39%)" 
+                strokeWidth={2}
+                strokeDasharray="6 3"
+                dot={false}
+                activeDot={{ r: 5, fill: 'hsl(160 84% 39%)' }}
+              />
+            )}
           </LineChart>
         </ResponsiveContainer>
       </div>
@@ -85,7 +141,7 @@ export default function SWRChart({ data = [] }) {
               stroke="hsl(240 5% 50%)"
               fontSize={10}
               fontFamily="JetBrains Mono"
-              tickFormatter={(v) => v.toFixed(1)}
+              tickFormatter={(v) => v.toFixed(3)}
               label={{ 
                 value: 'Frequency (MHz)', 
                 position: 'bottom', 
