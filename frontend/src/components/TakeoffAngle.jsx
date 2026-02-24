@@ -193,7 +193,7 @@ export default function TakeoffAngle({ data = [] }) {
 
       const patternLine = d3.line()
         .x(d => d.x).y(d => d.y)
-        .curve(d3.curveCardinal.tension(0.3));
+        .curve(d3.curveLinear);
 
       // Forward lobe gradient (green)
       const fwdGrad = defs.append("radialGradient")
