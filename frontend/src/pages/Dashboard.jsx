@@ -183,7 +183,7 @@ export default function Dashboard() {
         wires: response.data.wires,
         sources: response.data.sources,
       }));
-      setFreqInput(clampedFreq.toString());
+      setFreqInput(clampedFreq.toFixed(3));
       toast.success(`Loaded ${type} preset`);
     } catch (error) {
       toast.error("Failed to load preset");
