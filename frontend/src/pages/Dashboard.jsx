@@ -220,6 +220,32 @@ export default function Dashboard() {
     setDesign(prev => ({ ...prev, height }));
   }, [heightInput, fromDisplayUnit]);
 
+  // Compute gamma match after getting results
+  const computeGammaMatch = useCallback(async (calcResult) => {
+    if (!gammaEnabled || !calcResult) {
+      setGammaResult(null);
+      return;
+    }
+    const drivenWire = design.wires.find(w => w.element_type === "driven");
+    if (!drivenWire) return;
+    const dx = drivenWire.x2 - drivenWire.x1;
+    const dy = drivenWire.y2 - drivenWire.y1;
+    const dz = drivenWire.z2 - drivenWire.z1;
+    const halfLen = Math.sqrt(dx*dx + dy*dy + dz*dz) / 2;
+    try {
+      const resp = await axios.post(`${API}/gamma-match`, {
+        impedance_real: calcResult.impedance_real,
+        impedance_imag: calcResult.impedance_imag,
+        frequency_mhz: calcResult.frequency,
+        element_diameter_m: drivenWire.radius * 2,
+        element_half_length_m: halfLen,
+      });
+      setGammaResult(resp.data);
+    } catch {
+      setGammaResult(null);
+    }
+  }, [gammaEnabled, design.wires]);
+
   // Calculate antenna
   const calculate = useCallback(async (sweep = false) => {
     if (design.wires.length === 0) {
