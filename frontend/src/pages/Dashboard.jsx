@@ -58,15 +58,42 @@ export default function Dashboard() {
 
   // Unit conversion helpers
   const toDisplayUnit = useCallback((meters) => {
-    return useInches ? (meters * METER_TO_INCH).toFixed(3) : meters.toFixed(3);
+    if (useInches) {
+      const totalInches = meters * METER_TO_INCH;
+      const feet = Math.floor(totalInches / 12);
+      const inches = (totalInches % 12).toFixed(3);
+      return `${feet}' ${inches}"`;
+    }
+    return meters.toFixed(3);
   }, [useInches]);
 
   const fromDisplayUnit = useCallback((value) => {
-    const num = parseFloat(value) || 0;
-    return useInches ? num * INCH_TO_METER : num;
+    if (useInches) {
+      // Parse ft-in format like "32' 9.701"" or just inches "393.701"
+      const ftInMatch = value.match(/(\d+)'\s*(\d+\.?\d*)"/);
+      if (ftInMatch) {
+        const feet = parseFloat(ftInMatch[1]) || 0;
+        const inches = parseFloat(ftInMatch[2]) || 0;
+        return (feet * 12 + inches) * INCH_TO_METER;
+      }
+      // Try just number (assume inches)
+      const num = parseFloat(value.replace(/['"]/g, '')) || 0;
+      return num * INCH_TO_METER;
+    }
+    return parseFloat(value) || 0;
   }, [useInches]);
 
-  const unitLabel = useInches ? "in" : "m";
+  // For element dimensions (just inches, not ft-in)
+  const toInches = useCallback((meters) => {
+    return (meters * METER_TO_INCH).toFixed(3);
+  }, []);
+
+  const fromInches = useCallback((value) => {
+    const num = parseFloat(value) || 0;
+    return num * INCH_TO_METER;
+  }, []);
+
+  const unitLabel = useInches ? "ft-in" : "m";
   const radiusUnitLabel = useInches ? "in" : "mm";
 
   // Load preset on antenna type change
@@ -420,7 +447,7 @@ export default function Dashboard() {
                             ? 'border-primary bg-primary/10' 
                             : 'border-border/40 hover:border-border'
                         }`}
-                        onClick={() => setSelectedWire(wire.id)}
+                        onClick={() => setSelectedWire(selectedWire === wire.id ? null : wire.id)}
                         data-testid={`wire-element-${idx}`}
                       >
                         <div className="flex items-center justify-between mb-2">
@@ -448,13 +475,13 @@ export default function Dashboard() {
                           <div className="space-y-3 mt-3 pt-3 border-t border-border/40">
                             <div className="grid grid-cols-2 gap-2">
                               <div>
-                                <Label className="text-[10px] uppercase tracking-wider text-muted-foreground">Position X ({unitLabel})</Label>
+                                <Label className="text-[10px] uppercase tracking-wider text-muted-foreground">Position X ({useInches ? 'in' : 'm'})</Label>
                                 <Input
                                   type="text"
                                   inputMode="decimal"
-                                  defaultValue={toDisplayUnit(wire.x1)}
+                                  defaultValue={useInches ? toInches(wire.x1) : wire.x1.toFixed(3)}
                                   onBlur={(e) => {
-                                    const x = fromDisplayUnit(e.target.value);
+                                    const x = useInches ? fromInches(e.target.value) : parseFloat(e.target.value) || 0;
                                     updateWire(wire.id, { x1: x, x2: x });
                                   }}
                                   className="h-8 font-mono text-xs"
@@ -462,13 +489,13 @@ export default function Dashboard() {
                                 />
                               </div>
                               <div>
-                                <Label className="text-[10px] uppercase tracking-wider text-muted-foreground">Length ({unitLabel})</Label>
+                                <Label className="text-[10px] uppercase tracking-wider text-muted-foreground">Length ({useInches ? 'in' : 'm'})</Label>
                                 <Input
                                   type="text"
                                   inputMode="decimal"
-                                  defaultValue={toDisplayUnit(wire.y2 - wire.y1)}
+                                  defaultValue={useInches ? toInches(wire.y2 - wire.y1) : (wire.y2 - wire.y1).toFixed(3)}
                                   onBlur={(e) => {
-                                    const len = fromDisplayUnit(e.target.value) || 0.5;
+                                    const len = useInches ? fromInches(e.target.value) : parseFloat(e.target.value) || 0.5;
                                     updateWire(wire.id, { y1: -len/2, y2: len/2 });
                                   }}
                                   className="h-8 font-mono text-xs"
