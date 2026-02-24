@@ -296,7 +296,7 @@ export default function Dashboard() {
     } finally {
       setIsCalculating(false);
     }
-  }, [design, sweepStartInput, sweepEndInput]);
+  }, [design, sweepStartInput, sweepEndInput, computeGammaMatch]);
 
   // Save design
   const saveDesign = useCallback(async () => {
