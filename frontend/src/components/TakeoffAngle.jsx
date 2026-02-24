@@ -89,9 +89,11 @@ export default function TakeoffAngle({ data = [] }) {
 
     // Elevation angle lines: 0°, 15°, 30°, 45°, 60°, 75°, 90°
     [0, 15, 30, 45, 60, 75, 90].forEach(angle => {
-      const angleRad = angle * Math.PI / 180;
-      const x = centerX + radius * Math.cos(Math.PI / 2 - angleRad);
-      const y = centerY - radius * Math.sin(Math.PI / 2 - angleRad);
+      // Convert elevation angle to polar coordinates
+      // 0° = horizon (pointing right), 90° = zenith (pointing up)
+      const angleRad = (90 - angle) * Math.PI / 180;
+      const x = centerX + radius * Math.cos(angleRad);
+      const y = centerY - radius * Math.sin(angleRad);
       
       // Radial line
       g.append("line")
@@ -104,8 +106,8 @@ export default function TakeoffAngle({ data = [] }) {
 
       // Angle label
       const labelR = radius + 20;
-      const labelX = centerX + labelR * Math.cos(Math.PI / 2 - angleRad);
-      const labelY = centerY - labelR * Math.sin(Math.PI / 2 - angleRad);
+      const labelX = centerX + labelR * Math.cos(angleRad);
+      const labelY = centerY - labelR * Math.sin(angleRad);
       
       g.append("text")
         .attr("x", labelX)
@@ -131,14 +133,15 @@ export default function TakeoffAngle({ data = [] }) {
       };
 
       // Create path data points
+      // 0° elevation = horizon (pointing right), 90° = zenith (pointing up)
       const pathData = data
         .filter(d => d.elevation >= 0 && d.elevation <= 90)
         .map(d => {
-          const angleRad = d.elevation * Math.PI / 180;
+          const angleRad = (90 - d.elevation) * Math.PI / 180;
           const r = radius * normalizeGain(d.gain_total);
           return {
-            x: centerX + r * Math.cos(Math.PI / 2 - angleRad),
-            y: centerY - r * Math.sin(Math.PI / 2 - angleRad),
+            x: centerX + r * Math.cos(angleRad),
+            y: centerY - r * Math.sin(angleRad),
             elevation: d.elevation,
             gain: d.gain_total
           };
@@ -172,10 +175,10 @@ export default function TakeoffAngle({ data = [] }) {
 
       // Mark peak take-off angle
       if (peakPoint && peakElevation > 0) {
-        const peakAngleRad = peakElevation * Math.PI / 180;
+        const peakAngleRad = (90 - peakElevation) * Math.PI / 180;
         const peakR = radius * normalizeGain(peakPoint.gain_total);
-        const peakX = centerX + peakR * Math.cos(Math.PI / 2 - peakAngleRad);
-        const peakY = centerY - peakR * Math.sin(Math.PI / 2 - peakAngleRad);
+        const peakX = centerX + peakR * Math.cos(peakAngleRad);
+        const peakY = centerY - peakR * Math.sin(peakAngleRad);
 
         // Dashed line from center to peak
         g.append("line")
@@ -197,10 +200,10 @@ export default function TakeoffAngle({ data = [] }) {
           .attr("stroke-width", 2);
 
         // Arrow annotation pointing to take-off angle
-        const arrowAngleRad = peakElevation * Math.PI / 180;
+        const arrowAngleRad = (90 - peakElevation) * Math.PI / 180;
         const arrowR = radius + 45;
-        const arrowX = centerX + arrowR * Math.cos(Math.PI / 2 - arrowAngleRad);
-        const arrowY = centerY - arrowR * Math.sin(Math.PI / 2 - arrowAngleRad);
+        const arrowX = centerX + arrowR * Math.cos(arrowAngleRad);
+        const arrowY = centerY - arrowR * Math.sin(arrowAngleRad);
         
         g.append("text")
           .attr("x", arrowX)
