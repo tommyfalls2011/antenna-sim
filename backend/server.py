@@ -902,6 +902,99 @@ def create_log_periodic_preset(frequency: float) -> List[WireElement]:
     
     return elements
 
+def compute_gamma_match(R_a, X_a, freq_mhz, d_elem, d_rod=None, z0=50.0):
+    """
+    Compute gamma match parameters using the induced EMF / two-wire transmission line model.
+    
+    The gamma match forms a two-wire transmission line (driven element + gamma rod).
+    Step-up ratio: alpha = 1 + ln(2S/d_e) / ln(2S/d_r)
+    Char impedance: Z_g = 276 * log10(2S / sqrt(d_e * d_r))
+    Transformed Z:  Z' = alpha^2 * Z_a
+    Stub reactance: X_stub = Z_g * tan(k * L)
+    Series cap cancels residual reactance.
+    """
+    freq_hz = freq_mhz * 1e6
+    lam = SPEED_OF_LIGHT / freq_hz
+    k = 2 * np.pi / lam
+    omega = 2 * np.pi * freq_hz
+
+    if d_rod is None:
+        d_rod = d_elem * 0.6
+
+    if R_a < 0.1:
+        return None
+
+    # Required step-up ratio
+    alpha_target = np.sqrt(z0 / R_a)
+
+    # Search for optimal spacing
+    S_min = max(d_elem, d_rod) * 1.2 + 0.002
+    S_max = lam * 0.08
+    best = None
+
+    for S in np.linspace(S_min, S_max, 300):
+        ln_e = np.log(2 * S / d_elem)
+        ln_r = np.log(2 * S / d_rod)
+        if abs(ln_r) < 0.01:
+            continue
+        alpha = 1 + ln_e / ln_r
+        if alpha < 1.0:
+            continue
+
+        Z_g = 276 * np.log10(2 * S / np.sqrt(d_elem * d_rod))
+        if Z_g < 10:
+            continue
+
+        R_t = alpha ** 2 * R_a
+        X_t = alpha ** 2 * X_a
+
+        # Rod length to cancel transformed reactance
+        if abs(X_t) > 0.01 and abs(Z_g) > 0.01:
+            L = np.arctan(-X_t / Z_g) / k
+            if L < 0.005 * lam:
+                L += np.pi / (2 * k)
+        else:
+            L = 0.04 * lam
+
+        L = max(L, 0.01 * lam)
+        L = min(L, 0.20 * lam)
+
+        X_stub = Z_g * np.tan(k * L)
+        X_total = X_t + X_stub
+
+        # Series capacitor
+        if abs(X_total) > 0.5:
+            C_pF = 1e12 / (omega * abs(X_total))
+        else:
+            C_pF = 0.0
+
+        # Matched impedance after cap
+        Z_real = R_t
+        Z_imag = 0.0 if C_pF > 0 else X_total
+
+        gamma_c = abs((Z_real - z0) / (Z_real + z0))
+        swr = (1 + gamma_c) / (1 - gamma_c) if gamma_c < 0.999 else 99.9
+
+        if best is None or swr < best['swr']:
+            best = {
+                'swr': swr,
+                'rod_length_m': float(L),
+                'rod_spacing_m': float(S),
+                'rod_diameter_m': float(d_rod),
+                'capacitor_pF': float(C_pF),
+                'z_matched_real': float(Z_real),
+                'z_matched_imag': float(Z_imag),
+                'step_up_ratio': float(alpha),
+                'z_gamma_ohms': float(Z_g),
+            }
+
+    if best is None:
+        return None
+
+    best['swr_matched'] = best.pop('swr')
+    return best
+
+
 # ============= API ROUTES =============
 
 @api_router.get("/")
